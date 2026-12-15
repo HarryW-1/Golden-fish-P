@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+platform-tools/
+input/*
+!input/.gitkeep
+output/
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.csv
+*.zip
+!examples/sample.png
