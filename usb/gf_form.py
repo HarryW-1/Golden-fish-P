@@ -1,0 +1,353 @@
+"""金鱼塘 search and custom filters. Only the dedicated automatic entry uses this."""
+from dataclasses import dataclass
+from decimal import Decimal
+import re
+import time
+from collections import Counter
+
+from gf_cards import PACKAGE, RECT
+from gf_device import FieldChanged
+from listings import BLOCKED, normalize
+from ui_probe import hierarchy
+
+# UI units. Keep both bounds explicit, in particular a zero lower bound.
+UNITS = {"车龄":"年", "价格":"万", "里程":"万公里", "排量":"T/L", "上牌年份":"年"}
+CATEGORIES = {
+    "车身颜色": ("黑色","白色","银白色","红色","蓝色","银色","灰色","绿色","棕色","黄色","橙色","紫色","金色","香槟色","咖啡色"),
+    "内饰颜色": ("黑色","白色","红色","灰色","米色","棕色","蓝色","橙色","咖啡色"),
+    "车辆类型": ("轿车","越野车/SUV","商务车/MPV","跑车","皮卡","面包车","客车","货车","房车","敞篷","轿跑车","新能源","旅行车","掀背"),
+    "热门筛选": ("降价","检测报告","在店","寄售车","保障金车源"),
+}
+COUNT = re.compile(r"已为您找到\s*([\d,]+)\s*辆车")
+DENIED = re.compile("验证码|滑块验证|登录后|安全校验|电话联系|车源详情|打意向金|聊价格|确认付款|立即支付|复制链接|分享文案")
+
+
+def query_text(text):
+    value = " ".join(text.split())
+    if not re.fullmatch(r"[\u3400-\u9fffA-Za-z0-9][\u3400-\u9fffA-Za-z0-9 .()（）+\-]{0,47}",value):
+        raise ValueError("请输入 1–48 个有效的车型字符")
+    if DENIED.search(value) or BLOCKED.search(value) or re.search(r"\d{10,}",value):
+        raise ValueError("只支持搜索车型，不接受操作指令或电话号码")
+    return value
+
+
+def number(text):
+    return format(Decimal(text),"f").rstrip("0").rstrip(".") if "." in text else str(int(text))
+
+
+def ranges_for(raw):
+    ranges = {}
+    for key,pair in raw.items():
+        if key not in UNITS or len(pair)!=2:
+            raise ValueError("范围需要上下限")
+        low,high = (str(v).strip() for v in pair)
+        pattern = r"\d{1,5}" if key in ("车龄","上牌年份") else r"\d{1,5}(?:\.\d{1,2})?"
+        if not all(re.fullmatch(pattern,v) for v in (low,high)):
+            raise ValueError(f"{key}范围需要填写两个非负数字")
+        if Decimal(low)>Decimal(high) or Decimal(high)==0:
+            raise ValueError(f"{key}上下限顺序不正确")
+        if key=="上牌年份" and not all(1900<=int(v)<=2100 for v in (low,high)):
+            raise ValueError("上牌年份请填写四位公历年份")
+        ranges[key]=(number(low),number(high))
+    if "车龄" in ranges and "上牌年份" in ranges:
+        raise ValueError("车龄与上牌年份请二选一，以免条件互相覆盖")
+    return ranges
+
+
+@dataclass(frozen=True)
+class Field:
+    bounds: str
+    text: str
+    edit: bool
+    focus: bool
+    active: bool
+
+    @property
+    def rect(self):
+        return tuple(map(int,RECT.fullmatch(self.bounds).groups()))
+
+
+def extract(raw):
+    fields=[]
+    for n in hierarchy(raw).iter("node"):
+        if n.get("package")!=PACKAGE or n.get("password")=="true":
+            raise RuntimeError("页面包含其他应用或密码框")
+        bounds=n.get("bounds","")
+        if not RECT.fullmatch(bounds):
+            continue
+        edit=n.get("class","").endswith("EditText")
+        text=(n.get("text") or "") if edit else (n.get("text") or n.get("content-desc") or "").strip()
+        if BLOCKED.search(text) or DENIED.search(text):
+            raise RuntimeError("检测到非筛选页面或验证提示，已停止")
+        field=Field(bounds,text,edit,
+                    n.get("focused")=="true",n.get("enabled")=="true" and n.get("clickable")=="true")
+        l,t,r,b=field.rect
+        if r>l>=0 and b>t>=0:
+            fields.append(field)
+    return fields
+
+
+def only(items, what):
+    found=list(items)
+    if len(found)!=1:
+        raise RuntimeError(f"未能唯一定位{what}（匹配 {len(found)} 个），已停止")
+    return found[0]
+
+
+def labels(fields):
+    return {f.text for f in fields if f.text and not f.edit}
+
+
+def listing(fields):
+    return {"品牌","价格","筛选","排序"}.issubset(labels(fields)) and "高级筛选" not in labels(fields)
+
+
+def panel(fields):
+    return "高级筛选" in labels(fields) and not listing_header(fields)
+
+
+def listing_header(fields):
+    return {"品牌","筛选","排序"}.issubset(labels(fields))
+
+
+def search_box(fields):
+    width=max((f.rect[2] for f in fields),default=0)
+    return only((f for f in fields if f.edit and f.active and f.rect[1]<.24*width
+                 and f.rect[2]-f.rect[0]>.32*width),"搜索框")
+
+
+def custom_fields(fields,key):
+    if not panel(fields):
+        raise RuntimeError("已离开高级筛选")
+    group=only((n for n in fields if n.text.startswith(key+"\n自定义")),key+"分区")
+    l,t,r,b=group.rect
+    boxes=sorted((n for n in fields if n.edit and n.active and l<=n.rect[0] and n.rect[2]<=r
+                  and t<=n.rect[1] and n.rect[3]<=b),key=lambda n:n.rect[0])
+    if len(boxes)!=2 or boxes[0].rect[2]>boxes[1].rect[0]:
+        raise RuntimeError(f"{key}的上下限输入框不完整")
+    return boxes
+
+
+def chip_match(key,pair,chips):
+    lo,hi=pair
+    suffix = {"价格":r"万元?", "里程":r"万公里", "车龄":"年",
+              "上牌年份":"年", "排量":r"(?:T/L|L|T)"}[key]
+    for chip in chips:
+        m=re.fullmatch(r"(\d+(?:\.\d+)?)[-~至](\d+(?:\.\d+)?)"+suffix,normalize(chip))
+        if m and (number(m[1]),number(m[2]))==pair:
+            return chip
+        m=re.fullmatch(r"(\d+(?:\.\d+)?)"+suffix+"以下",normalize(chip))
+        if m and lo=="0" and number(m[1])==hi:
+            return chip
+    return None
+
+
+class Form:
+    def __init__(self,device):
+        self.device=device
+        self.total=None
+
+    def read(self):
+        fields=extract(self.device.snapshot())
+        if listing(fields):
+            for f in fields:
+                m=COUNT.fullmatch(f.text)
+                if m:
+                    self.total=int(m[1].replace(",",""))
+        return fields
+
+    def wait(self,condition,reason,timeout=4):
+        end=time.monotonic()+timeout
+        while True:
+            fields=self.read()
+            if condition(fields):
+                return fields
+            if time.monotonic()>=end:
+                raise RuntimeError(reason)
+            time.sleep(.10)
+
+    def tap(self,field,ratio=.5):
+        if not field.active:
+            raise RuntimeError("目标控件不可操作")
+        self.device.check()
+        if not any(f.bounds==field.bounds and f.text==field.text and f.active and f.edit==field.edit
+                   for f in self.read()):
+            raise RuntimeError("目标控件已移动，未执行点击")
+        l,t,r,b=field.rect
+        self.device.adb.run("shell","input","tap",str(int(l+(r-l)*ratio)),str((t+b)//2))
+        time.sleep(.40)
+
+    def write(self,locate,previous,value):
+        for attempt in range(3):
+            field=locate(self.read())
+            if not field.focus or field.text not in (previous,value):
+                raise RuntimeError("输入框焦点或内容已变化")
+            try:
+                self.device.write_field(field.bounds,value)
+                return
+            except FieldChanged:
+                if attempt==2:
+                    raise
+                time.sleep(.25)
+
+    def search(self,query):
+        query=query_text(query)
+        a=self.read()
+        if listing(a):
+            header=only((f for f in a if f.text=="筛选" and f.active),"筛选入口")
+            reset=[f for f in a if f.text=="重置" and f.active and
+                   header.rect[3]<=f.rect[1]<header.rect[3]+(header.rect[3]-header.rect[1])*2]
+            if reset:
+                self.tap(only(reset,"当前条件重置"))
+                a=self.wait(lambda s:listing(s) and "重置" not in labels(s),"未能清除旧筛选")
+            home=[f for f in a if f.active and f.text.startswith("搜索品牌、车型、发车人")]
+            if home:
+                self.tap(only(home,"首页搜索入口"))
+            else:
+                box=search_box(a)
+                if box.text:
+                    raise RuntimeError("请先清空当前搜索框")
+                self.tap(box)
+        elif (panel(a) or not any(f.edit and f.focus and f.text in ("",query) for f in a)
+              or ("历史搜索" not in labels(a) and not any(f.edit and f.text==query for f in a))):
+            raise RuntimeError("请从金鱼塘车源首页或车源列表开始")
+        a=self.wait(lambda s:any(f.edit and f.focus for f in s) and not listing(s),
+                    "搜索框未获得焦点")
+        if search_box(a).text==query:
+            self.write(search_box,query,"")
+            time.sleep(.35)
+            a=self.read()
+        if search_box(a).text:
+            raise RuntimeError("搜索框有未提交内容，未覆盖")
+        for index in range(1,len(query)+1):
+            # The clear icon appears after the first character, shrinking the field.
+            field=search_box(self.read())
+            if not field.focus or field.text!=query[:index-1]:
+                raise RuntimeError("搜索框焦点或输入发生变化")
+            self.write(search_box,field.text,query[:index])
+            a=self.wait(lambda s:any(n.edit and n.focus and n.text==query[:index] for n in s),
+                        "输入回读不匹配")
+            time.sleep(.18 if index==1 else .08)
+        print(f"已逐字输入并核对「{query}」")
+        def matches(s):
+            if listing(s) or "历史搜索" in labels(s) or panel(s):
+                return []
+            field=search_box(s)
+            if not field.focus or field.text!=query:
+                return []
+            candidates=[f for f in s if f.active and not f.edit and f.rect[1]>=field.rect[3]
+                        and f.rect[0]==0 and normalize(f.text).casefold()==normalize(query).casefold()]
+            return [f for f in candidates if f.text==query] or candidates
+        # Suggestions are asynchronously replaced after a debounce. A prefix
+        # query can have the right label in a different row for a few frames.
+        time.sleep(.65)
+        def suggestions(s):
+            return [(f.bounds,f.text) for f in s if f.active and not f.edit
+                    and f.rect[0]==0 and len(f.text)<65]
+        s=self.wait(matches,"没有精确匹配的车型联想，未选择相似车型。请更换关键词")
+        for _ in range(6):
+            time.sleep(.25)
+            fresh=self.read()
+            if matches(fresh) and suggestions(fresh)==suggestions(s):
+                s=fresh
+                break
+            s=fresh
+        else:
+            raise RuntimeError("联想结果未稳定，未点击")
+        target=only(matches(s),"搜索联想")
+        self.total=None
+        self.tap(target)
+        s=self.wait(lambda a:listing(a) and target.text in labels(a),"结果页未显示目标车型")
+        print("已选择搜索联想",target.text)
+        return target.text,s
+
+    def section(self,key):
+        s=self.read()
+        if not panel(s):
+            raise RuntimeError("未找到高级筛选")
+        item=only((f for f in s if f.text==key and f.active and f.rect[0]==0),key)
+        self.tap(item)
+        return self.wait(lambda a:panel(a) and any(f.rect[0]>0 and
+                         (f.text.startswith(key+"\n自定义") or f.text==key) for f in a),
+                         f"未找到{key}选项")
+
+    def fill(self,key,pair):
+        s=self.section(key)
+        for i,value in enumerate(pair):
+            field=custom_fields(s,key)[i]
+            self.tap(field)
+            s=self.wait(lambda a:any(f.edit and f.focus for f in a),"数字输入框未聚焦")
+            active=custom_fields(s,key)[i]
+            if not active.focus:
+                raise RuntimeError(f"{key}焦点不在目标输入框内")
+            self.write(lambda a:custom_fields(a,key)[i],active.text,value)
+            time.sleep(.15)
+            s=self.read()
+            if custom_fields(s,key)[i].text!=value:
+                raise RuntimeError(f"{key}输入回读不一致")
+        if "确定" not in labels(s) and panel(s) and any(f.edit and f.focus for f in s):
+            self.device.check()
+            self.device.adb.run("shell","input","keyevent","KEYCODE_BACK")
+            time.sleep(.4)
+        s=self.wait(lambda a:panel(a) and "确定" in labels(a),"数字键盘未收起")
+        if tuple(f.text for f in custom_fields(s,key))!=pair:
+            raise RuntimeError(f"{key}上下限与请求不符")
+        print(f"已核对{key} {pair[0]}–{pair[1]} {UNITS[key]}")
+
+    def select(self,key,choice):
+        if choice not in CATEGORIES[key]:
+            raise ValueError("非预设筛选项")
+        s=self.section(key)
+        title=only((n for n in s if n.text==key and n.rect[0]>0),key+"标题")
+        next_top=min((n.rect[1] for n in s if n.rect[0]>0 and n.rect[1]>title.rect[3]
+                     and (n.text.split("\n")[0] in CATEGORIES or "\n自定义" in n.text
+                          or n.text=="确定")),default=10**5)
+        self.tap(only((n for n in s if n.text==choice and n.active and n.rect[0]>0
+                       and title.rect[3]<=n.rect[1]<next_top),choice))
+
+    def apply(self,query,ranges,options):
+        ranges=ranges_for(ranges)
+        for key,value in options.items():
+            if key not in CATEGORIES or value not in CATEGORIES[key]:
+                raise ValueError("未知选项 "+key)
+        target,s=self.search(query)
+        if ranges or options:
+            self.tap(only((n for n in s if n.text=="筛选" and n.active),"筛选按钮"),.72)
+            self.wait(panel,"未打开高级筛选")
+            for key,pair in ranges.items():
+                self.fill(key,pair)
+            for key,value in options.items():
+                self.select(key,value)
+            s=self.read()
+            if not panel(s):
+                raise RuntimeError("未在高级筛选内，停止提交")
+            button=only((n for n in s if n.text=="确定" and n.active),"筛选确认")
+            self.total=None
+            self.tap(button)
+            s=self.wait(lambda a:listing(a) and target in labels(a),"未返回目标车型列表")
+        # The count is a short-lived message. Keep it separate from the header.
+        stop=time.monotonic()+1.5
+        while time.monotonic()<stop and self.total is None:
+            time.sleep(.10)
+            s=self.read()
+        if not listing(s):
+            raise RuntimeError("结果不在列表页")
+        header=only((f for f in s if f.text=="筛选" and f.active),"结果页筛选按钮")
+        chips=Counter(f.text for f in s if header.rect[3]<=f.rect[1]<header.rect[3]*1.38
+                      and f.text and f.text!="重置" and len(f.text)<64)
+        if target not in chips:
+            raise RuntimeError("车型标签未确认")
+        verified=[target]
+        for key,pair in ranges.items():
+            match=chip_match(key,pair,chips)
+            if not match:
+                raise RuntimeError(f"{key}标签未核实，当前标签 {sorted(chips)}")
+            verified.append(match)
+        for key,value in options.items():
+            chip=only((c for c in chips if chips[c] and (c==value or c==key+value or
+                       c==value+"("+key+")" or c==key+"："+value)),key+"标签")
+            chips[chip]-=1
+            verified.append(chip)
+        self.device.check()
+        print("筛选结果", " / ".join(verified), "总数",self.total if self.total is not None else "未显示")
+        return verified,self.total

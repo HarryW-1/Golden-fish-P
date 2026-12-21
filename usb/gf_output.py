@@ -1,0 +1,171 @@
+"""Run checkpoints, historical observations and Excel-compatible CSV."""
+import csv
+import json
+import re
+import sqlite3
+from collections import Counter
+from dataclasses import asdict
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+
+from gf_cards import YEAR, overlap
+from listings import Batch, Listing
+
+
+def columns(title):
+    m = YEAR.search(title)
+    if not m:
+        return "", "", "", "", ""
+    family = title[:m.start()].strip().removeprefix("宝马 ").strip()
+    rest = title[m.end():].strip()
+    # Audi lists the series after the year and the model badge after the engine.
+    if family == "奥迪 A6L" or (family == "奥迪" and rest.startswith("A6L ")):
+        family = "奥迪 A6L"
+        spec = rest.removeprefix("A6L ").strip()
+        if spec == "e-tron" or spec.startswith("e-tron "):
+            return family + " e-tron", m[1], "A6L e-tron", spec[6:].strip(), "e-tron"
+        parts = re.fullmatch(
+            r"((?:48V )?\d+\.\d+T(?:FSI)?)(?: (\d{2}TFSI))?"
+            r"( Quattro)?(?:\s+|(?=[\u3400-\u9fff（(])|$)(.*)", spec, re.I)
+        if parts:
+            engine, badge, drive, trim = parts.groups("")
+            return family, m[1], (badge or engine) + drive, trim, engine
+        return family, m[1], "", spec, ""
+    # A model can span several words (C 350 e L). A trim may be absent
+    # or start with a revision in parentheses immediately after the engine.
+    variant = re.fullmatch(
+        r"(.+?)\s+((?:48V )?\d+(?:\.\d+)?[TL])(?=$|\s|[（(])\s*(.*)", rest)
+    if not variant:
+        return family, m[1], "", rest, ""
+    return family, m[1], variant[1], variant[3], variant[2]
+
+
+def safe(value):
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'"+value
+    return value
+
+
+def export_csv(path, cars):
+    def signature(c):
+        return c.title, c.year, c.price, c.km, c.city
+    counts = Counter(map(signature, cars))
+    groups = {}
+    temp = path.with_suffix(".tmp")
+    with temp.open("w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow("序号,车辆配置名,价格(万元),年份,里程(公里),城市,列表时间,车系,年款,车型,配置版本,动力,标签,价格(元),里程(万公里),同参数组,复核提示,列表备注".split(","))
+        for i, c in enumerate(cars, 1):
+            key = signature(c)
+            group = groups.setdefault(key, f"G{len(groups)+1:02}") if counts[key]>1 else ""
+            row = [i, c.title, format(c.price, ".10g"), c.year, c.km, c.city, c.timestamp, *columns(c.title), c.tags,
+                   int(Decimal(str(c.price))*10000), format(Decimal(c.km)/10000, "f"), group, c.review, c.note]
+            writer.writerow(map(safe, row))
+    temp.replace(path)
+
+
+class Run:
+    def __init__(self, root):
+        self.id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        self.directory = Path(root)/self.id
+        self.directory.mkdir(parents=True)
+        self.items = {}
+        self.rejected = {}
+        self.batch = Batch(self.directory)
+        self.db = sqlite3.connect(self.directory.parent/"history.sqlite3")
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS observations (
+                run TEXT, position INTEGER, fingerprint TEXT, payload TEXT,
+                PRIMARY KEY(run, fingerprint));
+            CREATE INDEX IF NOT EXISTS by_fingerprint ON observations(fingerprint);
+            CREATE TABLE IF NOT EXISTS runs (
+                run TEXT PRIMARY KEY, status TEXT, filters TEXT, screens INTEGER);
+            CREATE TABLE IF NOT EXISTS checkpoints (
+                run TEXT PRIMARY KEY, filters TEXT, tail TEXT, rejected TEXT, parent TEXT);
+        """)
+        self.db.execute("INSERT INTO runs VALUES (?, '未完成', '', 0)", (self.id,))
+        self.db.commit()
+        self.log = (self.directory/"进度.jsonl").open("w", encoding="utf-8")
+        self.parent = None
+
+    def resume(self, source, page):
+        """Create a new run. Never append to, or replace, the original files."""
+        sql = """SELECT c.run,c.filters,c.tail,c.rejected
+                 FROM checkpoints c JOIN runs r ON c.run=r.run
+                 WHERE r.status NOT LIKE '已到底%' AND c.run<>?"""
+        args = [self.id]
+        if source == "latest":
+            sql += " AND NOT EXISTS (SELECT 1 FROM checkpoints child WHERE child.parent=c.run)"
+            sql += """ AND NOT EXISTS (SELECT 1 FROM runs later WHERE later.run>c.run
+                AND later.filters=r.filters AND later.status LIKE '已到底%')"""
+        else:
+            sql += " AND c.run=?"
+            args.append(source)
+        row = self.db.execute(sql+" ORDER BY c.run DESC LIMIT 1",args).fetchone()
+        if not row:
+            raise RuntimeError("没有可续采的断点，请从顶部开始新批次")
+        parent, filters, tail, rejected = row
+        if tuple(json.loads(filters)) != page.filters:
+            raise RuntimeError("当前筛选条件和断点不一致，没有合并")
+        common = overlap(tuple(json.loads(tail)),page.keys)
+        if not common:
+            raise RuntimeError("当前列表与断点末屏没有连续重合，请先回到上次停留的位置")
+        records = self.db.execute("""SELECT fingerprint,payload FROM observations
+            WHERE run=? ORDER BY position""",(parent,)).fetchall()
+        if not records:
+            raise RuntimeError("断点没有车源记录")
+        self.items = {k:Listing(**json.loads(payload)) for k,payload in records}
+        self.rejected = json.loads(rejected)
+        self.parent = parent
+        self.batch.seen.update(self.items)
+        with self.db:
+            self.db.execute("""INSERT INTO observations
+                SELECT ?,position,fingerprint,payload FROM observations WHERE run=?""",
+                            (self.id,parent))
+        print(f"从 {parent} 续采，已恢复 {len(self.items)} 条，重合 {common} 条")
+        return common
+
+    def record(self, page, num, overlap, seconds):
+        old = len(self.items)
+        rejected = dict(self.rejected)
+        for text in page.rejected:
+            rejected.setdefault(text,num)
+        pending = {}
+        with self.db:
+            for car in page.cars:
+                k = car.key()
+                if k in self.items or k in pending:
+                    continue
+                pending[k] = car
+                if self.db.execute("SELECT 1 FROM observations WHERE fingerprint=? LIMIT 1",(k,)).fetchone():
+                    self.batch.seen.add(k)
+                self.db.execute("INSERT INTO observations VALUES (?,?,?,?)",
+                                (self.id, old+len(pending), k, json.dumps(asdict(car), ensure_ascii=False)))
+            self.db.execute("UPDATE runs SET filters=?,screens=? WHERE run=?",
+                            (" ".join(page.filters),num,self.id))
+            self.db.execute("INSERT OR REPLACE INTO checkpoints VALUES (?,?,?,?,?)",
+                            (self.id,json.dumps(page.filters),json.dumps(page.keys),
+                             json.dumps(rejected,ensure_ascii=False),self.parent))
+        self.items.update(pending)
+        self.rejected = rejected
+        stats = dict(screen=num, overlap=overlap, read=len(page.cars), added=len(self.items)-old,
+                     total=len(self.items), rejected=len(page.rejected), elapsed=round(seconds,3),
+                     resumed_from=self.parent)
+        print(json.dumps(stats,ensure_ascii=False),file=self.log,flush=True)
+        print(f"第 {num} 屏  新增 {stats['added']}  累计 {stats['total']}  重合 {overlap}  {seconds:.1f} 秒",flush=True)
+
+    def finish(self, result):
+        self.log.close()
+        with self.db:
+            self.db.execute("UPDATE runs SET status=? WHERE run=?", (result,self.id))
+        self.db.close()
+        (self.directory/"采集结果.txt").write_text(result+"\n", encoding="utf-8-sig")
+        if self.items:
+            export_csv(self.directory/"车源.csv", list(self.items.values()))
+            self.batch.add(self.items.values(), "金鱼塘 USB 列表")
+            self.batch.save()
+        review = [{"screen":n, "text":t} for t,n in self.rejected.items()]
+        review += [{"row":i,"reason":car.review,"listing":asdict(car)}
+                   for i,car in enumerate(self.items.values(),1) if car.review]
+        (self.directory/"待复核.json").write_text(json.dumps(review,ensure_ascii=False,indent=2),encoding="utf-8")

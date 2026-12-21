@@ -1,5 +1,11 @@
 # goldenfish (GF) · Windows 与安卓辅助工具
 
+## GF 真机采集版（独立目录）
+
+[程序与说明](usb/GF采集说明.md) · [独立程序目录](usb/)
+
+将仓库中的 `usb/` 整个目录取出，使用独立目录运行。从便携版复制 `runtime/`，并在该目录准备 `platform-tools/adb.exe`。使用系统 Python 3.12+ 时也可直接运行 `python -X utf8 auto_search.py`。双击 `search-usb.bat` 自动搜索或 `collect-usb.bat` 手动筛选后采集。记录保存在本地 `output/runs/`。下方旧版便携包和更新器保持独立。
+
 ## Windows 便携版下载与一键更新
 
 [下载最新版 Windows 64 位完整包](https://raw.githubusercontent.com/HarryW-1/Golden-fish-P/main/downloads/Golden-Fish-USB-Windows.zip) · [给旧版补装更新器](https://raw.githubusercontent.com/HarryW-1/Golden-fish-P/main/downloads/Golden-Fish-Updater.zip) · [历史版本](https://github.com/HarryW-1/Golden-fish-P/releases)
