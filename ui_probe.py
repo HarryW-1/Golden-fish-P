@@ -210,7 +210,9 @@ def make_view(raw, package):
 
 
 def main():
-    print("\ngoldenfish · USB 文字检测 V2  |  无截图、无点击、不上传数据")
+    version_file = ROOT / "VERSION"
+    release = version_file.read_text(encoding="ascii").strip() if version_file.exists() else "2"
+    print(f"\ngoldenfish · USB 文字检测 V{release}  |  无截图、无点击、不上传数据")
     print("回车  读取一辆车的详情（从顶部开始，最多上滑 3 次）")
     print("L     读取多辆车的列表（最多 3 屏）")
     print("1     只读当前一屏，不滑动")

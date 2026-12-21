@@ -18,3 +18,6 @@ output/
 !downloads/Golden-Fish-Update.zip
 /update-backups/
 /runtime/
+
+!downloads/Golden-Fish-Updater.zip
+/.fish-stage-*/

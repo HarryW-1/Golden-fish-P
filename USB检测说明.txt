@@ -1,5 +1,12 @@
 goldenfish · USB 文字检测 V2（Windows 10/11，64 位 x86 电脑）
 
+更新方法
+   已安装 2.1.0 或更新版本，先退出检测窗口，再双击 update.bat 即可。无需 Git、管理员权限或连接手机。
+   较早的便携版请将 Golden-Fish-Updater.zip 中的 update.bat 和 update.py 一起放到 check-usb.bat 旁，再双击 update.bat。
+   程序从 GitHub 仓库 HarryW-1/Golden-fish-P下载文件，检查版本和 SHA-256，旧程序备份到 update-backups。
+   更新不改动 output、input、platform-tools 和 runtime。需要恢复时关闭程序，把备份子目录的文件复制回程序目录。
+   GitHub 暂时无法连接时仍可直接运行 check-usb.bat。
+
 1. 将整个压缩包解压到电脑上，例如桌面。双击 check-usb.bat，免安装 Python 和 OCR。
    如果尚无 ADB，会提示下载 Google 官方 Android SDK Platform-Tools。
    请阅读 https://developer.android.com/tools/releases/platform-tools 上的许可条款。

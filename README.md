@@ -1,6 +1,18 @@
 # goldenfish (GF) · Windows 与安卓辅助工具
 
-Windows 首次建议选 **1** 用截图核对，再选 **2** 试读安卓一屏。**3** 是可选的试验功能，需要本人在旁留意手机。普通截图和自动翻页都不依赖模拟器。
+## Windows 便携版下载与一键更新
+
+[下载最新版 Windows 64 位完整包](https://raw.githubusercontent.com/HarryW-1/Golden-fish-P/main/downloads/Golden-Fish-USB-Windows.zip) · [给旧版补装更新器](https://raw.githubusercontent.com/HarryW-1/Golden-fish-P/main/downloads/Golden-Fish-Updater.zip) · [历史版本](https://github.com/HarryW-1/Golden-fish-P/releases)
+
+- **第一次使用**　解压完整包，进入 `Golden-Fish-USB`，双击 `check-usb.bat`。免安装 Python 和 Git。安卓手机用 USB 线连接电脑。首次使用可能提示下载 Google 的 Platform-Tools。
+- **已装 V1 或 V2**　关闭检测工具。把补装包中的 `update.py` 和 `update.bat` 一起解压到原来的 `check-usb.bat` 旁边，再双击 `update.bat`。只需补装一次。
+- **以后更新**　退出检测窗口，双击 `update.bat`。它从本仓库下载并校验小型更新包，不需要连接手机。若无法访问 GitHub，可继续使用当前版本。
+- **恢复旧版**　旧程序会备份在 `update-backups` 的日期子目录。需要时关闭程序，将备份内的文件复制回程序目录。更新器仅替换程序文件，不改动 ADB、Python 运行环境、截图、历史记录或导出的车源。
+- **检测模式**　把手机停在单车详情顶部，按回车自动读取最多 4 屏。多车列表用 L 最多读取 3 屏。1 只读取当前屏。操作说明见 [USB 检测说明](USB检测说明.txt)。
+
+## 截图识别版（源码运行）
+
+这部分是单独的截图识别程序，需要安装 Python 和 OCR 依赖。Windows 首次建议选 **1** 用截图核对，再选 **2** 试读安卓一屏。**3** 是可选的试验功能，需要本人在旁留意手机。普通截图和自动翻页都不依赖模拟器。
 
 | 启动选项 | 如何使用 | 可获取的内容 |
 | --- | --- | --- |
@@ -62,3 +74,13 @@ python golden_fish.py android --pages 1 --details "530Li 领先型"
 python golden_fish.py images --input examples --output output/demo --no-open
 python -m unittest -v
 ```
+
+## 可复用的开源项目
+
+- [openatx/uiautomator2](https://github.com/openatx/uiautomator2) 提供安卓控件树、元素定位和滚动，可用于需要按文字定位控件的场景。便携版目前直接使用 ADB 和安卓自带的 UI Automator。
+- [openatx/adbutils](https://github.com/openatx/adbutils) 提供 Python 设备管理和 ADB 操作，适合复用连接与截图功能。
+- [RapidAI/RapidOCR](https://github.com/RapidAI/RapidOCR) 提供本地文字识别，截图版已使用其 ONNX Runtime 包。
+
+## 维护便携版
+
+更新 `VERSION` 后执行 `python3 build_usb.py` 和 `python3 -m unittest`。打包脚本会获取并校验 Python 官方嵌入版，也可将已下载的官方压缩包路径作为第一个参数传入。发行包、补装工具、更新包及校验文件全部在 `downloads/`。便携版只打包明确列出的文件。
