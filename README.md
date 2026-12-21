@@ -5,7 +5,7 @@
 [下载最新版 Windows 64 位完整包](https://raw.githubusercontent.com/HarryW-1/Golden-fish-P/main/downloads/Golden-Fish-USB-Windows.zip) · [给旧版补装更新器](https://raw.githubusercontent.com/HarryW-1/Golden-fish-P/main/downloads/Golden-Fish-Updater.zip) · [历史版本](https://github.com/HarryW-1/Golden-fish-P/releases)
 
 - **第一次使用**　解压完整包，进入 `Golden-Fish-USB`，双击 `check-usb.bat`。免安装 Python 和 Git。安卓手机用 USB 线连接电脑。首次使用可能提示下载 Google 的 Platform-Tools。
-- **已装 V1 或 V2**　关闭检测工具。把补装包中的 `update.py` 和 `update.bat` 一起解压到原来的 `check-usb.bat` 旁边，再双击 `update.bat`。只需补装一次。
+- **首次升级或从 2.1.0 及更早版本升级**　关闭检测工具。把补装包中的 `update.py` 和 `update.bat` 一起解压到原来的 `check-usb.bat` 旁边，再双击 `update.bat`。旧版更新器使用不同的文件清单，需要补装一次。
 - **以后更新**　退出检测窗口，双击 `update.bat`。它从本仓库下载并校验小型更新包，不需要连接手机。若无法访问 GitHub，可继续使用当前版本。
 - **恢复旧版**　旧程序会备份在 `update-backups` 的日期子目录。需要时关闭程序，将备份内的文件复制回程序目录。更新器仅替换程序文件，不改动 ADB、Python 运行环境、截图、历史记录或导出的车源。
 - **检测模式**　把手机停在单车详情顶部，按回车自动读取最多 4 屏。多车列表用 L 最多读取 3 屏。1 只读取当前屏。操作说明见 [USB 检测说明](USB检测说明.txt)。
