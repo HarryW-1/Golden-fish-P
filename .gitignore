@@ -13,3 +13,8 @@ output/
 *.csv
 *.zip
 !examples/sample.png
+
+!downloads/Golden-Fish-USB-Windows.zip
+!downloads/Golden-Fish-Update.zip
+/update-backups/
+/runtime/
