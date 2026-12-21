@@ -1,4 +1,4 @@
-"""Parse one-column vehicle lists, then build a standalone review page."""
+"""Parse one-column vehicle lists and build the standalone GF report."""
 import hashlib
 import json
 import re
