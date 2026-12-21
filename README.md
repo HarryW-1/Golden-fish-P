@@ -15,6 +15,10 @@ Windows 首次建议选 **1** 用截图核对，再选 **2** 试读安卓一屏�
 
 适合先验证在手机上正常可见的单列车源。安卓真机可以连接电脑翻页，iPhone 可以导入普通截图。程序使用电脑本地的 RapidOCR 识别中文，不需要提供 App 密码，不把截图发给识别服务。若平台有商家导出或订阅功能，优先使用官方渠道。
 
+## 先测试安卓能否直接读文字
+
+单独的 Windows 便携版包含 Python 运行环境。解压后双击 `check-usb.bat`。使用代码仓库时需自备 Python 3.12 或更高版本，也可以用 `python ui_probe.py`。此检测无需 OCR，按回车只检测一屏。设备连接和结果解读见 [USB 检测说明](USB检测说明.txt)。本工具与 `start.bat` 的 OCR 功能独立运行。
+
 ## 第一次用自己的截图
 
 1. 解压整个文件夹。电脑先安装 [Python 3.12](https://www.python.org/downloads/)，Windows 安装时勾选 Add Python to PATH。

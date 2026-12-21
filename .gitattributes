@@ -1,1 +1,2 @@
 start.bat text eol=crlf
+check-usb.bat text eol=crlf
