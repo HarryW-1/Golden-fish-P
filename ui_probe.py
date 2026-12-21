@@ -1,4 +1,4 @@
-"""Read the visible Android accessibility tree once per user request."""
+"""Read Android vehicle listings or collect an individual detail over several screens."""
 import hashlib
 import os
 import re
@@ -7,11 +7,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
 
+from usb_pages import View, collect, combined_cards
 from gf import CARD_YEAR, MODEL, interpret
 from listings import BLOCKED, DISTANCE, PRICE, Batch, normalize
 
@@ -100,7 +102,22 @@ class Probe:
                 return m[1]
         raise RuntimeError("未确认前台窗口。请解锁并打开 GF，关闭分屏或弹窗。")
 
+    def swipe(self, window, view):
+        if self.focus() != window:
+            raise RuntimeError("前台窗口改变，停止滑动。")
+        w, h = view.width, view.height
+        if w < 300 or not 1.35 < h/w < 3.3:
+            raise RuntimeError("请使用竖屏全屏显示 GF。")
+        print("正在向上滑动，读取下方信息…", flush=True)
+        self.run("shell", "input", "swipe", str(w//2), str(int(h*.73)),
+                 str(w//2), str(int(h*.40)), "750")
+        time.sleep(1.4)
+
     def read(self, window):
+        view = self.read_view(window)
+        return view.cars, view.summary
+
+    def read_view(self, window):
         if self.focus() != window:
             raise RuntimeError("前台窗口已改变，请回到 GF 重试。")
         raw = self.run("exec-out", "uiautomator", "dump", "/dev/stdout")
@@ -116,7 +133,7 @@ class Probe:
         if self.focus() != window:
             raise RuntimeError("读取过程中窗口改变，已丢弃此次结果。")
         package = window.split()[-1].split("/")[0]
-        return analyze(raw, package)
+        return make_view(raw, package)
 
 
 def visible_nodes(raw, package):
@@ -156,6 +173,11 @@ def visible_nodes(raw, package):
 
 
 def analyze(raw, package):
+    view = make_view(raw, package)
+    return view.cars, view.summary
+
+
+def make_view(raw, package):
     boxes, width, height = visible_nodes(raw, package)
     texts = [text for _, text, _ in boxes]
     text = "".join(texts)
@@ -171,6 +193,8 @@ def analyze(raw, package):
         screen = interpret(boxes, width, height)
         if screen.kind in ("list", "detail"):
             cars = screen.cars
+        if not cars and not detail and screen.kind != "share":
+            cars = list(combined_cards(texts))
     if cars:
         status = "已提取车源，请与手机核对"
     elif models or prices or distances:
@@ -182,37 +206,52 @@ def analyze(raw, package):
                f"文字节点 {len(boxes)}　年款 {models}　金额 {prices}　里程 {distances}　年份 {years}\n"
                f"上牌时间标签 {int('上牌时间' in text)}　颜色标签 {int('内饰' in text or '车辆颜色' in text)}\n"
                f"本屏解析 {len(cars)} 条　其中有标价 {sum(c.price is not None for c in cars)} 条")
-    return cars, summary
+    return View(boxes, width, height, cars, summary)
 
 
 def main():
-    print("\ngoldenfish · USB 单屏文字检测\n只读取当前界面，不截图、不翻页、不点击。不会上传数据。")
+    print("\ngoldenfish · USB 文字检测 V2  |  无截图、无点击、不上传数据")
+    print("回车  读取一辆车的详情（从顶部开始，最多上滑 3 次）")
+    print("L     读取多辆车的列表（最多 3 屏）")
+    print("1     只读当前一屏，不滑动")
+    print("Q     退出。运行中可按 Ctrl+C 停止。")
     OUTPUT.mkdir(parents=True, exist_ok=True)
     batch = Batch(OUTPUT)
     summary = OUTPUT / SUMMARY
+    messages = []
     adb = locate_adb()
+
+    def log(message):
+        print(message, flush=True)
+        messages.append(message)
+        summary.write_text("\n".join(messages) + "\n", encoding="utf-8-sig")
+
     while True:
         try:
-            print("\n请解锁手机，打开 GF 车源列表或详情，等页面加载完成。")
+            print("\n请打开 GF 详情顶部或车源列表，保持手机亮屏。")
             phone = Probe(adb)
             window = phone.focus()
             print("当前应用", window.split()[-1].split("/")[0])
-            if input("确认是 GF 后按回车检测，输入 Q 退出：").strip().lower() == "q":
+            mode = input("确认是 GF 后选择 [回车 详情 / L 列表 / 1 单屏 / Q 退出]：").strip().lower()
+            if mode == "q":
                 return
-            print("正在读取一屏，通常需要几秒…")
-            cars, message = phone.read(window)
+            if mode not in ("", "l", "1"):
+                continue
+            name = {"": "详情", "l": "列表", "1": "单屏"}[mode]
+            log(f"\n—— V2 · {name} ——")
+            print("正在读取，运行期间请勿触碰手机…", flush=True)
+            cars = collect(phone, window, mode, log)
             if cars:
-                batch.add(cars, "安卓文字检测")
+                batch.add(cars, "安卓文字检测 · " + name)
                 batch.save()
-                print("本次会话清单已更新，可在 output\\usb 下打开 车源.html。")
+                log(f"本次会话已整理 {len(batch.records())} 条车源")
+                print(r"可在 output\usb 下打开 车源.html。")
             else:
-                print("本屏没有生成新清单。")
+                print("本次未生成新清单。")
         except RuntimeError as exc:
-            message = f"检测结果　{exc}"
-        summary.write_text(message + "\n", encoding="utf-8-sig")
-        print("\n" + message)
-        print("可分享的统计结果已保存到 output\\usb\\检测结果.txt")
-        if input("\n切换页面或排查后按回车再试，输入 Q 结束：").strip().lower() == "q":
+            log(f"检测结果　{exc}")
+        print(r"本次运行的统计已写入 output\usb\检测结果.txt")
+        if input("切换页面或排查后按回车继续，输入 Q 退出：").strip().lower() == "q":
             return
 
 
