@@ -14,7 +14,7 @@ svg{width:42px}
 h1{font-size:34px;letter-spacing:1px;line-height:1.2;margin:28px 0 8px}
 p{margin:0;color:#52655f}
 form{display:grid;grid-template-columns:2fr repeat(3,1fr);background:white;padding:24px;border:1px solid #dde4e1;border-radius:16px;gap:16px;margin:26px 0}
-input,button{font:inherit;color:inherit;min-height:48px;border-radius:9px;padding:9px 14px;border:1px solid #a9b9b3;background:white;min-width:0}
+select,input,button{font:inherit;color:inherit;min-height:48px;border-radius:9px;padding:9px 14px;border:1px solid #a9b9b3;background:white;min-width:0}
 input{width:100%;margin-top:6px}
 button{cursor:pointer;font-weight:600}
 button:hover{box-shadow:0 0 0 2px #76948c}
@@ -29,7 +29,7 @@ article{margin-bottom:10px;border-radius:12px;border:1px solid #dde4e1;backgroun
 h2{font-size:21px;overflow-wrap:anywhere;margin:0 0 6px}
 small{font-size:14px;color:#61716e;overflow-wrap:anywhere}
 b{font-size:25px;color:#984212;font-variant-numeric:tabular-nums}
-span{color:#096255;background:#e0f4eb;font-weight:bold;padding:3px 9px;border-radius:6px;font-size:14px;margin-right:9px;vertical-align:middle}
+.warn{background:#fff1dd;color:#93400d}span{color:#096255;background:#e0f4eb;font-weight:bold;padding:3px 9px;border-radius:6px;font-size:14px;margin-right:9px;vertical-align:middle}
 @media(max-width:760px){main{padding:22px 14px}form{grid-template-columns:1fr 1fr;padding:15px;gap:12px}article{padding:16px;grid-template-columns:1fr;gap:6px}h1{font-size:28px}}
 </style>
 <main>
@@ -38,14 +38,17 @@ span{color:#096255;background:#e0f4eb;font-weight:bold;padding:3px 9px;border-ra
 <button id="download">导出筛选结果 CSV</button>
 </header>
 <h1>车源清单</h1>
-<p>按本机识别记录标记首次出现的车源。价格、年份和里程请在原 App 核对。</p>
+<p>关键词用空格分开。列表只显示上牌年份，完整日期和颜色来自详情页。请在原 App 核对。</p>
 <form id="filters">
-<label>车型或地区<input id="keyword" type="search" placeholder="例如 雅阁 上海"></label>
+<label>配置名、地区或颜色<input id="keyword" type="search" placeholder="例如 530Li 领先型"></label>
 <label>最高价（万元）<input id="price" type="number" min="0" step="any" placeholder="不限"></label>
-<label>最早年份<input id="year" type="number" min="1900" max="2100" placeholder="不限"></label>
+<label>最早上牌年份<input id="year" type="number" min="1900" max="2100" placeholder="不限"></label>
 <label>里程上限（万公里）<input id="mileage" type="number" min="0" step="any" placeholder="不限"></label>
 <section>
 <label class="check"><input type="checkbox" id="fresh">只看首次出现</label>
+<label class="check"><input type="checkbox" id="precise">只看有上牌日期</label>
+<label class="check"><input type="checkbox" id="review">只看待核对</label>
+<label>排序 <select id="order"><option value="">原始顺序</option><option value="price">价格从低到高</option><option value="km">里程从少到多</option></select></label>
 <button type="reset">清空筛选</button>
 </section>
 </form>
@@ -67,9 +70,12 @@ function render(){
   const max = id => get(id).value === "" ? Infinity : Number(get(id).value)
   const year = Number(get("year").value)
   selected = cars.filter(c =>
-    words.every(w => (c.title+c.info).toLowerCase().includes(w)) &&
-    c.price <= max("price") && (!year || c.year >= year) &&
+    words.every(w => [c.title,c.city,c.body,c.interior,c.info,c.code].join("").replace(/\s/g,"").toLowerCase().includes(w)) &&
+    (!get("precise").checked || c.registered) && (!get("review").checked || c.review) &&
+    (!get("price").value || (c.price != null && c.price <= max("price"))) && (!year || c.year >= year) &&
     c.km / 10000 <= max("mileage") && (!get("fresh").checked || c.fresh))
+  const order = get("order").value
+  if (order) selected.sort((a,b)=>(a[order] ?? Infinity) - (b[order] ?? Infinity))
   get("count").textContent = '符合条件 '+selected.length+' / '+cars.length+' 辆 · 首次出现 '+ selected.filter(c=>c.fresh).length+' 辆'
   get("download").disabled = !selected.length
   const list = document.createDocumentFragment()
@@ -79,8 +85,16 @@ function render(){
     const info = document.createElement("div")
     const heading = element("h2",c.title)
     if(c.fresh) heading.prepend(element("span","首次"))
-    info.append(heading,element("p",c.info.replaceAll("|"," · ")),element("small",c.source))
-    article.append(info,element("b",c.price+" 万元"))
+    if(c.review){
+      const mark=element("span",c.review)
+      mark.className="warn"
+      heading.prepend(mark)
+    }
+    const meta = [c.registered || (c.year ? c.year+"年" : "时间待核对"), c.km.toLocaleString("zh-CN")+" 公里",
+      c.body && "车身 "+c.body,c.interior && "内饰 "+c.interior,c.city || c.info.split("|")[2]]
+    info.append(heading,element("p","上牌 "+meta.filter(Boolean).join(" · ")),
+      element("small",[c.code && "车源编号 "+c.code,c.source].filter(Boolean).join("　")))
+    article.append(info,element("b",c.price == null ? "待核价" : c.price+" 万元"))
     list.append(article)
   }
   get("results").replaceChildren(list)
@@ -91,8 +105,8 @@ function cell(value) {
   return '"'+s.replaceAll('"','""')+'"'
 }
 get("download").onclick = () => {
-  const rows = [["车型","年份","里程(公里)","价格(万元)","列表信息","首次出现","来源"],
-    ...selected.map(c => [c.title,c.year,c.km,c.price,c.info,c.fresh?"是":"否",c.source])]
+  const rows = [["车辆配置名","价格(万元)","上牌时间","表显里程(公里)","车身颜色","内饰颜色","地区","车源编号","待核对事项","来源"],
+    ...selected.map(c => [c.title,c.price,c.registered || (c.year ? c.year+"年" : ""),c.km,c.body,c.interior,c.city || c.info.split("|")[2],c.code,c.review,c.source])]
   const blob = new Blob(["\ufeff"+rows.map(r=>r.map(cell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"})
   const link = document.createElement("a")
   link.href = URL.createObjectURL(blob)
@@ -101,7 +115,7 @@ get("download").onclick = () => {
   setTimeout(()=>URL.revokeObjectURL(link.href),30000)
 }
 // Storage for local files depends on the browser. Filtering also works without it.
-const fields = Array.from(document.querySelectorAll("#filters input"))
+const fields = Array.from(document.querySelectorAll("#filters input, #filters select"))
 const storageKey = "golden-fish.filters.v1"
 try {
   const values = JSON.parse(localStorage.getItem(storageKey) || "{}")

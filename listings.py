@@ -13,12 +13,20 @@ class Listing:
     title: str
     year: int | None
     km: int
-    price: float
+    price: float | None
     info: str
+    registered: str = ""
+    body: str = ""
+    interior: str = ""
+    city: str = ""
+    code: str = ""
+    review: str = ""
+    detail: bool = False
 
     def key(self):
-        # There is no official listing ID. Retain price changes as new rows.
-        fields = [self.title, self.year, self.km, self.price, self.info]
+        # A price change is a new observation, including for a known car ID.
+        fields = (["id", self.code, self.price] if self.code
+                  else [self.title, self.year, self.km, self.price, self.info, self.city, self.registered])
         value = json.dumps(fields, ensure_ascii=False).casefold()
         return hashlib.sha256(value.encode()).hexdigest()
 
@@ -96,12 +104,31 @@ class Batch:
                 self.items[key] = dict(asdict(item), source=source, fresh=key not in self.seen)
         return len(self.items) - before
 
+    def records(self):
+        # Reconcile only an unambiguous list/detail pair. Never merge two IDs.
+        groups = {}
+        rows = list(self.items.values())
+        for row in rows:
+            if row["price"] is None or row["review"]:
+                continue
+            title = re.sub(r"(自动挡|手动挡)$", "", normalize(row["title"])).casefold()
+            groups.setdefault((title, row["year"], row["km"], row["price"]), []).append(row)
+        skip = set()
+        for group in groups.values():
+            if len(group) != 2 or group[0]["detail"] == group[1]["detail"]:
+                continue
+            card, detail = sorted(group, key=lambda r: r["detail"])
+            if card["city"] and detail["city"] and card["city"] not in detail["city"]:
+                continue
+            skip.add(id(card))
+        return [r for r in rows if id(r) not in skip]
+
     def save(self):
         if not self.items:
             return None
         self.directory.mkdir(parents=True, exist_ok=True)
         template = Path(__file__).with_name("report.html").read_text(encoding="utf-8")
-        payload = json.dumps(list(self.items.values()), ensure_ascii=False).replace("<", "\\u003c")
+        payload = json.dumps(self.records(), ensure_ascii=False).replace("<", "\\u003c")
         report = self.directory / "车源.html"
         report.write_text(template.replace("__LISTINGS__", payload), encoding="utf-8")
         pending = self.history.with_suffix(".tmp")
