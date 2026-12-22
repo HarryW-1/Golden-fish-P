@@ -10,7 +10,7 @@ import webbrowser
 from urllib.parse import parse_qsl, urlsplit
 
 from gf_finder import search, LIMITS
-from gf_cloud import AIError, LABELS, ai_search, models
+from gf_cloud import AIError, Clarify, MODES, ai_search, models
 
 
 ASSETS = {"/": ("finder.html", "text/html"),
@@ -66,7 +66,7 @@ class Handler(BaseHTTPRequestHandler):
                 AI_LOCK.release()
             self.send(result)
         except AIError as exc:
-            self.send({"error":str(exc)},502)
+            self.send({"error":str(exc),"ai":getattr(exc,"stats",None)},422 if isinstance(exc,Clarify) else 502)
         except (ValueError,RecursionError) as exc:
             self.send({"error":str(exc)},400)
         except (BrokenPipeError,ConnectionResetError):
@@ -122,7 +122,7 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-open", action="store_true")
     parser.add_argument("--query", help="输出 JSON 后退出")
-    parser.add_argument("--model", choices=tuple(LABELS), help="配合 --query 使用，发起真实模型请求")
+    parser.add_argument("--model", choices=tuple(MODES), help="配合 --query 使用，发起真实模型请求")
     args = parser.parse_args()
     if args.query is not None:
         result = ai_search(args.model,args.query) if args.model else search(args.query)

@@ -8,7 +8,7 @@
 
 **本地找车与推荐**　运行 `usb/find-usb.bat`，可直接输入“我要55的A6”，查看完整匹配、同组价差和推荐，再按预算或里程筛选。只查询已采集的本机数据库，按车况相同做乐观比较。[网页与接口说明](usb/GF找车说明.md) · [回到加接口前的采集版](https://github.com/HarryW-1/Golden-fish-P/tree/b2bdd8ca25b29f18091acf37da9fd70dd6f90e6d/usb)
 
-**可选 AI 找车**　`usb/setup-ai.bat` 在本机配置密钥。网页支持 Luna、Terra、Sol 和 DeepSeek Flash 思考模式。默认离线，只有主动提交 AI 查询才发送需求和候选比较摘要。Python 在本机筛选、排序。请勿上传密钥和本地输出。
+**自动复核与手动找车**　运行 `usb/setup-ai.bat` 在本机配置密钥。网页默认选中 DeepSeek Flash High，必要时由 OpenAI Terra 独立复核。打开和刷新页面只查本机，主动提交自动查询时最多发出 4 次计费请求。可手动指定 DeepSeek、Terra、Luna、Sol 或选择免费的本地规则。Python 在本机筛选和排序。请勿上传密钥和本地输出。 [回到自动复核前的版本](https://github.com/HarryW-1/Golden-fish-P/tree/5e1d48efd9232d78e2c15c99f478604ac4b83acb/usb)
 
 ## Windows 便携版下载与一键更新
 

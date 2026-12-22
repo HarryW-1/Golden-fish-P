@@ -5,15 +5,15 @@ import sqlite3
 from pathlib import Path
 from datetime import datetime
 
-from gf_cloud import ai_search, AIError, LABELS, models
+from gf_cloud import ai_search, AIError, MODES, models
 from gf_finder import DB, search
 
 QUESTION = "我要55的A6，预算三十万以内，最多跑三万公里，想先看里程少的。"
 
 
 def main():
-    parser=argparse.ArgumentParser(description="GF 真实 API 测试（可能计费），每个模型最多两次请求")
-    parser.add_argument("--model",choices=tuple(LABELS),action="append")
+    parser=argparse.ArgumentParser(description="手动模型最多两次，指定 auto 时最多四次请求")
+    parser.add_argument("--model",choices=tuple(MODES),action="append")
     parser.add_argument("--live",action="store_true",help="允许发送请求到已配置的官方服务")
     args=parser.parse_args()
     reference=search(series="a6",badge="55",max_price=30,max_km=30000)
@@ -26,6 +26,8 @@ def main():
     summary={"question":QUESTION,"expected":len(expected),"results":[]}
     for cfg in models():
         model=cfg["id"]
+        if model=="auto" and not args.model:
+            continue
         if args.model and model not in args.model:
             continue
         print(cfg["name"],end="  ",flush=True)

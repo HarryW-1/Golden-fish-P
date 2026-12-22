@@ -17,8 +17,13 @@ function mode() {
   const id=$('model').value;
   const provider=providers.find(x=>x.id===id);
   $('ready').textContent=!id?'离线 · 免费':provider?.ready?'密钥已配置':'待配置密钥';
+  if(id==='auto' && provider?.ready){
+    const available=provider.available||[];
+    $('ready').textContent=available.length===2?'双模型已配置':available.includes('terra')?'仅 Terra 可用':'仅 DeepSeek 可用';
+  }
   $('submit').textContent=id?'AI 找车':'找车';
   $('notice').hidden=!id;
+  $('notice').textContent=id==='auto'?'提交后由 DeepSeek High 解析，必要时将原话或比较摘要交给 OpenAI Terra 复核。最多 4 次计费请求，请勿输入联系方式。':'仅调用所选模型，发送需求与最多 3 条候选的比较摘要。最多 2 次计费请求，请勿输入联系方式。';
   $('filters').querySelector('.primary').textContent=id?'应用并 AI 找车':'应用筛选';
   if(data&&!$('results').hidden) receipt();
 }
@@ -33,7 +38,7 @@ $('model').onchange=statusModels;
 $('keys').onclick=async()=>{
   await statusModels();
   show('<h2>配置模型密钥</h2><p>双击项目目录的 <b>setup-ai.bat</b>，在对应密码框粘贴完整密钥，确认字符数后点保存。不需要的服务留空。请勿把密钥放进找车输入框。</p>'+
-    providers.map(p=>'<p>'+esc(p.name)+' · '+(p.ready?'已配置，调用时验证权限':'未配置')+'</p>').join('')+
+    providers.filter(p=>p.id!=='auto').map(p=>'<p>'+esc(p.name)+' · '+(p.ready?'已配置，调用时验证权限':'未配置')+'</p>').join('')+
     '<p>密钥由 Windows 当前用户加密保存。设置后重新选择模型即可。只有主动提交 AI 找车才会产生 API 请求。快捷示例、查看全部和刷新只查本机。</p>');
 };
 window.addEventListener('focus',statusModels);
@@ -79,11 +84,16 @@ function paginate(to){
   $('prev').disabled=page===1;
   $('next').disabled=page===last;
 }
+function reviewInfo(a){
+  const label=id=>({terra:'Terra',deepseek:'DeepSeek High',sol:'Sol',luna:'Luna'})[id]||id;
+  const route=(a.steps||[]).map(s=>label(s.alias)+(s.stage==='intent'?' 解析':' 理由')+(s.ok?'':'（失败）'));
+  return [route.join(' → ')||'本地规则',...(a.reviews||[]),a.calls+' 次请求',a.elapsed+' 秒',
+    '输入 '+a.input_tokens+' / 输出 '+a.output_tokens+' tokens',a.reasoning_tokens?'输出含思考 '+a.reasoning_tokens+' tokens':'',a.warning].filter(Boolean).join('  ·  ');
+}
 function receipt(){
   const a=data.ai;
   $('receipt').hidden=favorites||(!a&&!$('model').value);
-  $('receipt').textContent=a?[a.model+' 解析 · Python 筛选',a.calls+' 次请求',a.elapsed+' 秒',
-    '输入 '+a.input_tokens+' / 输出 '+a.output_tokens+' tokens',a.reasoning_tokens?'输出含思考 '+a.reasoning_tokens+' tokens':'',a.warning].filter(Boolean).join('  ·  '):'当前结果来自本地规则。点击 AI 找车可用所选模型重新分析。';
+  $('receipt').textContent=a?reviewInfo(a):'当前结果来自本地规则。点击 AI 找车可用所选模型重新分析。';
   if(a&&a.alias!==$('model').value)$('receipt').textContent+='  ·  模式已切换，重新找车后生效。';
 }
 function render(to=1){
@@ -133,7 +143,7 @@ async function run(p=request(), model=''){
       body:JSON.stringify({...Object.fromEntries(p),model})}):fetch('/api/search?'+p));
     const d=await res.json();
     if(ticket!==seq) return;
-    if(!res.ok) throw Error(d.error);
+    if(!res.ok) throw Error(d.error+(d.ai?'　'+reviewInfo(d.ai):''));
     data=d;
     if(!favorites) lastAI=d.ai?{data:d,applied:p}:null;
     applied=p;
@@ -251,5 +261,6 @@ $('download').onclick=()=>{
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),2000);
 };
+mode();
 statusModels();
 run();

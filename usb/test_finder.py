@@ -10,7 +10,30 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 import finder
-from gf_finder import search
+from gf_finder import search, matches
+
+
+class HomeNamesTests(unittest.TestCase):
+    def test_ev_and_hybrid(self):
+        for spec in ("纯电","EV","BEV","e-tron","HEV","PHEV","DM-i","增程"):
+            row={"title":"品牌 2024款 PLUS "+spec+" 420KM"}
+            for term in ("纯电","EV"):
+                self.assertEqual(matches(row,{"terms":[term]}),spec in ("纯电","EV","BEV","e-tron"))
+            self.assertEqual(matches(row,{"terms":["插混"]}),spec in ("PHEV","DM-i"))
+
+    def test_exact_unit_and_version(self):
+        row={"title":"示例 2025款 ABC5 175kWh 17座 1420km Max+版"}
+        for word in ("75度电","7座","420公里","max"):
+            self.assertFalse(matches(row,{"terms":[word]}))
+        self.assertTrue(matches(row,{"terms":["175度电","1420公里","max+"]}))
+        self.assertTrue(matches({"title":"ET5 75kWh 六座"},{"terms":["et5","75度","6座"]}))
+
+    def test_drivetrain_and_year_names(self):
+        for suffix in ("全轮驱动","quattro","xDrive30i","4MATIC","AWD","四驱"):
+            self.assertTrue(matches({"title":"示例 "+suffix},{"drive":"四驱"}))
+        for title in ("示例 2020款 ABC 后轮驱动版","示例 ABC 2021款 后驱版"):
+            self.assertTrue(matches({"title":title},{"terms":["示例","abc","后驱"]}))
+        self.assertFalse(matches({"title":"ET5T Touring"},{"terms":["ET5"],"exclude_terms":["ET5T"]}))
 
 
 class FinderTests(unittest.TestCase):

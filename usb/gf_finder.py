@@ -29,6 +29,39 @@ def compact(value):
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", value).lower())
 
 
+_SEATS = dict(zip("二三四五六七八九","23456789"))
+_RANGE = re.compile(r"续航(?:里程)?\s*(\d+(?:\.\d+)?)\s*(?:公里|千米|km)|(\d+(?:\.\d+)?)\s*(?:公里|千米|km)\s*续航",re.I)
+
+
+def title_text(value):
+    """Normalize equivalent platform spellings without stripping trim suffixes."""
+    # Preserve the boundary in e.g. “ET5 75kWh” and “009 六座”.
+    text=unicodedata.normalize("NFKC",value).lower()
+    text=re.sub(r"[二三四五六七八九](?=座)",lambda m:_SEATS[m[0]],text)
+    text=re.sub(r"(?<=\d)\s+(?=\d)","|",text)
+    text=compact(text)
+    text=re.sub(r"(?<=\d)(?:度电?|千瓦时)","kwh",text)
+    text=re.sub(r"(?<=\d)(?:公里|千米)","km",text)
+    return (text.replace("dm-i","dmi").replace("插电混动","phev").replace("插混","phev")
+            .replace("后轮驱动","后驱").replace("前轮驱动","前驱")
+            .replace("全轮驱动","四驱").replace("e-tron","etron"))
+
+
+def title_contains(title, word, raw=""):
+    term=title_text(word)
+    if term in {"ev","纯电","纯电动"}:
+        # Check EV before removing spaces: "PLUS EV" is distinct from HEV/PHEV.
+        return ("纯电" in title or "etron" in title or
+                bool(re.search(r"(?<![a-z])(?:bev|ev)(?![a-z])",unicodedata.normalize("NFKC",raw).lower())))
+    if term in ("max","pro","ultra"):
+        return bool(re.search(re.escape(term)+r"(?!\+)",title))
+    if term=="phev":
+        return "phev" in title or "dmi" in title or "dmp" in title
+    if re.fullmatch(r"\d+(?:\.\d+)?(?:座|km|kwh|tfsi|tsi)",term):
+        return bool(re.search(r"(?<![\d.])"+re.escape(term),title))
+    return term in title
+
+
 def describe(record, run, pos, fingerprint, filters):
     family, model_year, variant, trim, engine = columns(record["title"])
     title = unicodedata.normalize("NFKC", record["title"]).lower()
@@ -103,6 +136,11 @@ def parse(q, cities, params):
 
     for k, pattern in SERIES_RE.items():
         text = re.sub(pattern, lambda _: put("series", k), text)
+    # A battery range printed in the trim is not an odometer reading.
+    def range_term(m):
+        terms.append((m[1] or m[2])+"km")
+        return " "
+    text=_RANGE.sub(range_term,text)
     # Remove unit-bearing amounts before interpreting standalone Audi badges.
     n = r"(\d+(?:\.\d+)?)"
     suffix = r"(?:以内|以下|之内|内)?"
@@ -129,7 +167,7 @@ def parse(q, cities, params):
     text = re.sub(r"不超过|不高于|帮我|给我|我要|我想|想要|想买|推荐|找找|找|看看|看下|来一台|一辆|一台|"
                   r"全部|所有|车源|预算|价格|里程|公里数|以内|以下|的", " ", text)
     text = re.sub(r"([c])\s+(\d{3})\s*l?", r"\1\2", text)
-    terms = text.split()
+    terms.extend(text.split())
     if terms:
         filters["terms"] = terms
     for key, value in params.items():
@@ -163,15 +201,15 @@ def matches(row, f):
                 return False
     if "age" in f and (row["max_age"] is None or row["max_age"] > f["age"]):
         return False
-    title = compact(row["title"])
-    if f.get("electric") and "etron" not in title.replace("-", ""):
+    title = title_text(row["title"])
+    if f.get("electric") and not title_contains(title,"纯电",row["title"]):
         return False
     if "drive" in f:
-        drives = ("quattro","xdrive","4matic","四驱") if f["drive"] == "四驱" else (f["drive"],)
+        drives = ("quattro","xdrive","4matic","四驱","awd") if f["drive"] == "四驱" else (f["drive"],)
         if not any(t in title for t in drives):
             return False
-    return (all(word in title for word in f.get("terms", [])) and
-            not any(word in title for word in f.get("exclude_terms", [])))
+    return (all(title_contains(title,word,row["title"]) for word in f.get("terms", [])) and
+            not any(title_contains(title,word,row["title"]) for word in f.get("exclude_terms", [])))
 
 
 def peer_key(r):

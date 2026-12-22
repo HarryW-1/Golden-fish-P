@@ -99,6 +99,25 @@ class TestCloud(unittest.TestCase):
         with self.assertRaises(ValueError):
             cloud.validate({"filters":{"year":[2026]}},"",[],{})
 
+    def test_home_vocabulary(self):
+        self.assertIn("普拉多",cloud.intent_prompt("丰田霸道"))
+        self.assertNotIn("普拉多",cloud.intent_prompt("比亚迪海豚"))
+        variants=[
+            ("丰田霸道，2.7排量",["丰田","霸道","2.7L"],["丰田","普拉多","2.7"]),
+            ("奥迪Q7要55的",["奥迪","Q7","55"],["奥迪","q7","55tfsi"]),
+            ("奥迪Q7不超过55万",["奥迪","Q7"],["奥迪","q7"]),
+        ]
+        for q,terms,expected in variants:
+            self.assertEqual(cloud.validate({"filters":{"terms":terms}},q,[],{})["terms"],expected)
+        with self.assertRaises(cloud.AIError):
+            cloud.validate({"filters":{"terms":["GT版","Pro版"]}},"GT版或者Pro版",[],{})
+
+    def test_range_not_odometer(self):
+        f={"terms":["小米","SU7","830km"]}
+        c=cloud.validate({"filters":f},"小米SU7续航830公里，已跑2万公里以内",[],{})
+        self.assertEqual(c["max_km"],20000)
+        self.assertNotIn("max_km",cloud.validate({"filters":f},"小米SU7 830公里续航",[],{}))
+
     def test_comparisons_use_exact_shortlist_and_peer_group(self):
         picks=[dict(price=p,km=k,model_year=y,saving=d,caution=c) for p,k,y,d,c in (
             (29,25000,2025,0,""),(28,26000,2025,1,"核实"),(29,27500,2024,-1,""))]
