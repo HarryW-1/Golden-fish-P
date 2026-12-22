@@ -25,11 +25,14 @@ class Listing:
     timestamp: str = ""
     tags: str = ""
     note: str = ""
+    occurrence: str = ""
 
     def key(self):
         # A price change is a new observation, including for a known car ID.
         fields = (["id", self.code, self.price] if self.code
                   else [self.title, self.year, self.km, self.price, self.info, self.city, self.registered])
+        if self.occurrence and not self.code:
+            fields.append(self.occurrence)
         value = json.dumps(fields, ensure_ascii=False).casefold()
         return hashlib.sha256(value.encode()).hexdigest()
 

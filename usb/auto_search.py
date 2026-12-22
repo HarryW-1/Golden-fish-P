@@ -5,7 +5,7 @@ import json
 import time
 
 from collect import scan
-from gf_device import Device
+from gf_device import Device, exclusive_phone
 from gf_form import CATEGORIES, Form, UNITS, query_text, ranges_for
 from gf_output import Run
 from ui_probe import ROOT
@@ -34,6 +34,7 @@ def parse_args():
         print("\n  GF  /  金鱼塘自动搜索\n")
         print("请将手机停在金鱼塘的车源首页或搜索结果列表。")
         print("将替换当前列表筛选，保留城市。留空跳过可选项。")
+        print("采集遇同参数记录会打开普通车源详情核号，再返回。不会点击联系或交易。")
         args.query=query_text(input("\n车型关键词（如 宝马5系）  "))
         print("\n数字用空格分隔，例如 0 5 表示最小 0、最大 5。")
         print("车龄、价格、里程和排量也可以只输入上限，下限自动填 0。")
@@ -76,6 +77,7 @@ def audit(cars,ranges):
     return exceptions
 
 
+@exclusive_phone
 def execute(query,ranges,choices,preview,limit):
     start=time.monotonic()
     device=Device(adaptive=True)
@@ -111,9 +113,11 @@ def execute(query,ranges,choices,preview,limit):
         count=len(run.items)
         issues=audit(run.items.values(),ranges)
         duration=time.monotonic()-start
-        metadata.update({"去重记录数":count,"数量一致":count==total if total is not None else None,
+        observed=count+run.merged
+        metadata.update({"去重记录数":count,"核号前记录数":observed,"同号合并":run.merged,
+                         "数量一致":observed==total if total is not None else None,
                          "数值越界":issues,"总耗时秒":round(duration,2)})
-        if total is not None and total!=count:
+        if total is not None and total!=observed:
             result+=f"，数量不一致，页面 {total} 条"
             ok=False
         if issues:

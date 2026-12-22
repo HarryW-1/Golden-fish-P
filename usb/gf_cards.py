@@ -24,6 +24,7 @@ class Page:
     bottom: bool
     rejected: list[str]
     positions: tuple
+    static: bool = False
 
     @property
     def keys(self):
@@ -93,8 +94,18 @@ def parse_page(root):
     if any(s in t for t in texts for s in ("车源详情", "电话联系", "定金保障", "复制链接", "分享文案")):
         return None
     areas = [r for r, _, scroll in values if scroll and r[3]-r[1] > .55*(r[2]-r[0])]
-    if not areas:
-        return None
+    static = not areas
+    if static:
+        # Short, filtered Flutter results have neither a scroll flag nor footer.
+        if not {"排序","品牌","价格","筛选","重置"}.issubset(texts):
+            return None
+        end = max(r[3] for r,t,_ in values if t=="重置")
+        rows = [r for r,t,_ in values if STAMP.search(t) and MILEAGE.search(t)]
+        areas = [r for r,t,_ in values if not t and r[0]==0 and end<=r[1]<=end+100
+                 and rows and r[3]-r[1]>r[2] and all(r[1]<=y and b<r[3]-.03*r[2]
+                 and x==0 and w==r[2] for x,y,w,b in rows)]
+        if not areas:
+            return None
     area = max(areas, key=lambda r: (r[2]-r[0])*(r[3]-r[1]))
     left, top, right, bottom = area
     header = tuple(t for r,t,_ in values if t and r[3] <= top)
@@ -125,7 +136,7 @@ def parse_page(root):
     # after a complete scroll. A clipped last card rules out a visible footer.
     footer = bool(positions and bottom-positions[-1][1] >= .02*(bottom-top)
                   and any(BOTTOM.search(t) for t in texts))
-    return Page(cards, area, header, footer, rejected, tuple(positions))
+    return Page(cards, area, header, footer or static, rejected, tuple(positions), static)
 
 
 def overlap(before, after):

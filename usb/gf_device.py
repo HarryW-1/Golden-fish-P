@@ -1,5 +1,6 @@
 """ADB transport. Only the host can request gestures, never the temporary reader."""
 import hashlib
+from functools import wraps
 import queue
 import secrets
 import subprocess
@@ -12,6 +13,27 @@ from ui_probe import ROOT, Probe, hierarchy
 
 JAR = ROOT/"reader"/"GfReader.jar"
 SHA256 = "1f6648e614266b2331dd5be427163e256f5f187170bf72eb4b93f814efd37db0"
+
+
+def exclusive_phone(fn):
+    """One GF writer across the finder, manual collector and auto search on Windows."""
+    @wraps(fn)
+    def guarded(*args,**kwargs):
+        import msvcrt
+        path=ROOT/"output"/".phone.lock"
+        path.parent.mkdir(exist_ok=True)
+        with path.open("a+b") as f:
+            f.seek(0)
+            try:
+                msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+            except OSError:
+                raise RuntimeError("另一项 GF 手机操作正在进行，请稍后重试") from None
+            try:
+                return fn(*args,**kwargs)
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
+    return guarded
 
 
 class FieldChanged(RuntimeError):

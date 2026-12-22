@@ -1,0 +1,166 @@
+"""Look up one existing GF row on the phone. No seller actions."""
+from contextlib import closing
+from decimal import Decimal
+import json
+import re
+import sqlite3
+import time
+
+from gf_cards import parse_card, parse_page, overlap, YEAR
+from gf_device import Device, exclusive_phone
+from gf_finder import DB, describe, SERIES, compact
+from gf_form import Form, ranges_for, query_text
+from gf_identity import signature, fits, open_card, back, reverse_visit
+from listings import Listing
+from ui_probe import hierarchy
+
+
+def lookup(args,path=DB):
+    if (not isinstance(args,dict) or not {"run","id"}<=args.keys()<={"run","id","code"}
+            or not all(isinstance(x,str) for x in args.values())
+            or not re.fullmatch(r"\d{8}_\d{6}_\d{6}",args["run"])
+            or not re.fullmatch("[a-f0-9]{64}",args["id"])
+            or ("code" in args and not re.fullmatch("[0-9]{5,12}",args["code"]))):
+        raise ValueError("仅支持按已有采集记录定位")
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        row=db.execute("""SELECT o.payload,r.filters FROM observations o JOIN runs r ON r.run=o.run
+            WHERE o.run=? AND o.fingerprint=? AND r.status LIKE '已到底%'""",
+            (args["run"],args["id"])).fetchone()
+        if not row:
+            raise ValueError("找不到已完成的采集记录")
+        record=json.loads(row[0])
+        car=Listing(**record)
+        code=args.get("code",car.code)
+        if code and code!=car.code:
+            if (car.code or not db.execute("SELECT 1 FROM sqlite_master WHERE name='phone_candidates'").fetchone()
+                or not db.execute("SELECT 1 FROM phone_candidates WHERE run=? AND fingerprint=? AND code=?",
+                    (args["run"],args["id"],code)).fetchone()):
+                raise ValueError("编号不属于此条记录的手机候选")
+    desc=describe(record,args["run"],0,args["id"],row[1])
+    # Prefer the original model chip, including models outside the built-in series.
+    chips=row[1].partition("筛选 ")[2].split()
+    chip=chips[0] if chips and re.search(r"[a-zA-Z\u3400-\u9fff]",chips[0]) else ""
+    family=SERIES.get(desc["series"]) or desc["family"]
+    query=chip if chip and compact(chip) in compact(YEAR.sub("",car.title)) else family.replace(" ","")
+    if not query or not YEAR.search(car.title):
+        raise ValueError("原记录缺少可核实的车型或年款")
+    return car,query_text(query),code
+
+
+def mileage(km):
+    center=Decimal(km)/10000
+    lo=max(0,int(center*100)-1)
+    hi=int(center*100)+2 if km%100 else int(center*100)+1
+    return ranges_for({"里程":(Decimal(lo)/100,Decimal(hi)/100)})
+
+
+def similar(a,b):
+    return signature(a)[:4] == signature(b)[:4]
+
+
+def success(code,c,known):
+    return dict(status="matched" if known else "candidate",code=code,price=c.price,
+                message=("车源编号一致，已停在手机详情页。" if known else
+                         "旧记录没有编号，列表信息吻合，已打开候选详情。请人工核实。"))
+
+
+def try_known(device,page,target,code):
+    for i,c in enumerate(page.cars):
+        if similar(c,target) and fits(page,i):
+            actual=open_card(device,page,i)
+            if actual==code:
+                return success(actual,c,True)
+            page=back(device,page,i,actual)
+    return None
+
+
+def covered(fragment,cars):
+    # A split title can leave just the mileage, time, price and city at an
+    # edge. Only disregard this fragment if all fields match a complete row.
+    try:
+        partial=parse_card(fragment,["边缘遮挡"])
+    except ValueError:
+        return False
+    return partial.title=="边缘遮挡" and any(
+        signature(c)[1:]==signature(partial)[1:] and c.timestamp==partial.timestamp for c in cars)
+
+
+def walk(device,target,code,verified,total,limit=60):
+    page=device.read()
+    if any(label not in page.filters for label in verified):
+        raise RuntimeError("车型或里程筛选已变化")
+    cars=[]
+    fragments=set()
+    common=0
+    for num in range(limit):
+        fragments.update(page.rejected)
+        if code:
+            hit=try_known(device,page,target,code)
+            if hit:
+                return hit
+        cars.extend(page.cars[common:])
+        if page.bottom:
+            break
+        device.swipe(page)
+        new=device.read()
+        common=overlap(page.keys,new.keys)
+        if not common:
+            raise RuntimeError("候选列表出现跳屏，已停止")
+        page=new
+    else:
+        raise RuntimeError("已达定位屏数上限，未完整核实")
+    if total is not None and total!=len(cars):
+        raise RuntimeError(f"候选数量变化，平台 {total} 条，读取 {len(cars)} 条，未确认")
+    if any(not covered(fragment,cars) for fragment in fragments):
+        raise RuntimeError("候选列表有无法识别的车源，请人工核对")
+    if code:
+        raise RuntimeError("当前车型和里程结果中未核实目标编号，未用相似车替代")
+    matches=[i for i,c in enumerate(cars) if similar(c,target)]
+    if not matches:
+        raise RuntimeError("当前范围未找到同配置、年份、城市和里程的车源，不能据此判断已下架")
+    exact=[i for i in matches if cars[i].price==target.price and target.timestamp
+           and cars[i].timestamp==target.timestamp]
+    indices=exact or matches
+    if len(indices)>12:
+        raise RuntimeError("相同条件候选超过 12 条，请人工核实")
+    seen={}
+    for pos,live_code in reverse_visit(device,page,cars,indices,limit*3):
+        c=cars[pos]
+        seen[live_code]=dict(code=live_code,price=c.price,time=c.timestamp)
+        if len(exact)==1:
+            return success(live_code,c,False)
+    return dict(status="choose",choices=list(seen.values()),
+                message="旧记录无法唯一对应。已返回列表，请按手机候选编号选择要打开的详情。")
+
+
+def remember(path,args,result):
+    if result["status"]=="matched":
+        return
+    choices=result.get("choices") or [result]
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS phone_candidates(
+            run TEXT, fingerprint TEXT, code TEXT, price REAL, checked_at TEXT,
+            PRIMARY KEY(run,fingerprint,code))""")
+        db.executemany("""INSERT OR REPLACE INTO phone_candidates VALUES (?,?,?,?,datetime('now'))""",
+                       [(args["run"],args["id"],c["code"],c["price"]) for c in choices])
+
+
+@exclusive_phone
+def locate(args,path=DB):
+    target,query,code=lookup(args,path)
+    device=Device(adaptive=True)
+    with device.reader(True,form=True):
+        if code:
+            current=parse_page(hierarchy(device.snapshot()))
+            if current and any(similar(c,target) and fits(current,i) for i,c in enumerate(current.cars)):
+                hit=try_known(device,device.read(),target,code)
+                if hit:
+                    return hit
+                device.filters=None
+        verified,total=Form(device).apply(query,mileage(target.km),{})
+        if total==0:
+            raise RuntimeError("当前车型和里程没有结果，无法确认是否仍在售")
+        time.sleep(.35)
+        result=walk(device,target,code,verified,total)
+    remember(path,args,result)
+    return result

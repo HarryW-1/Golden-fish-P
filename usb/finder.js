@@ -172,8 +172,50 @@ function details(r){
   show('<h2>'+esc(r.title)+'</h2><div class="money">'+price(r.price)+'<small>万</small></div>'+
     (r.ai_reason?'<p>AI 推荐理由 · '+esc(r.ai_reason)+'</p>':'')+
     (r.review||r.caution?'<p class="warn">'+esc(r.review||r.caution)+'</p>':'')+
-    '<dl>'+items.map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl>'+
+      '<dl>'+items.map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl>'+
+    '<section class="phone"><b>'+(r.code?'车源编号 '+esc(r.code):'原始记录没有车源编号')+'</b>'+
+    '<p>手机请停在金鱼塘找车首页或列表。定位会替换筛选条件，最多打开车源详情，联系车商由你操作。</p>'+
+    '<div id="phoneActions"></div><p role="status" id="phoneStatus"></p></section>'+
     '<p>按列表标价、里程和年款做乐观比较。车况、手续和在售状态尚未核实。</p>');
+  phonePanel(r);
+}
+let locating=false;
+function phonePanel(r){
+  const actions=$('phoneActions'),status=$('phoneStatus');
+  function button(label,code){
+    const b=document.createElement('button');
+    b.className='primary';
+    b.textContent=label;
+    b.onclick=async()=>{
+      if(locating){status.textContent='手机正在定位另一条车源，请稍后再试。';return}
+      locating=true;
+      actions.querySelectorAll('button').forEach(el=>el.disabled=true);
+      status.textContent='正在手机上核对车型、里程和编号，请保持亮屏，暂时不要操作手机…';
+      try{
+        const res=await fetch('/api/locate',{method:'POST',headers:{'Content-Type':'application/json','X-GF-Action':'locate'},
+          body:JSON.stringify({run:r.run,id:r.id,code})});
+        const result=await res.json();
+        if(!res.ok)throw new Error(result.error||'定位失败，请核对手机画面');
+        status.textContent=result.message+(result.code?' 编号 '+result.code+' · 当前标价 '+price(result.price)+' 万元':'');
+        if(result.status!=='matched'){
+          const choices=result.choices||[result];
+          r.candidates=[...new Set([...choices.map(c=>c.code),...(r.candidates||[])])];
+          draw(choices);
+        }
+      }catch(e){status.textContent=e.message}
+      finally{locating=false;actions.querySelectorAll('button').forEach(el=>el.disabled=false)}
+    };
+    actions.append(b);
+  }
+  function draw(choices=[]){
+    actions.replaceChildren();
+    button(r.code?'在手机上定位原车源':'在手机上查找候选');
+    if(!r.code)for(const code of r.candidates||[]){
+      const c=choices.find(v=>v.code===code);
+      button('打开候选 '+code+(c?' · '+price(c.price)+' 万'+(c.time?' · '+c.time:''):''),code);
+    }
+  }
+  draw();
 }
 $('why').onclick=()=>show('<h2>如何选出推荐车源</h2><p>在本次匹配结果中，按车系和动力标号分组。没有标号时按车型分组。不同年款和选装可能在同一组。</p><p>默认标价越低占 60%，里程越少占 25%，年款越新占 15%。各项按组内排名计算，同值取平均名次，再从各组综合排序取前三条。若 AI 提取了低价、低里程或新年款偏好，Python 先按偏好排序，综合排名用于打破平局。</p><p>待复核记录保留在清单中，不参与推荐或同组比价。同组少于 3 条不显示价差。低于同组中位价超过 20% 时提醒核实。清单顶部中位价包含全部匹配记录。</p><p>乐观估计假设车况相同，仅供确定看车顺序，不判断实际价值或成交价。AI 文字仅作参考，请核对列表数据。</p>');
 $('sources').onclick=()=>{if(data) show('<h2>本地采集批次</h2><p>仅使用已滚动到底的批次。默认每组条件取最新一次，跨批次按采集指纹去重。记录可能已下架或重复发布。</p>'+data.runs.map(s=>'<p><b>'+esc(day(s.run))+'</b> '+(s.warning?'需核对批次':'')+'<br>'+esc(s.filters)+'</p>').join(''))};
@@ -253,8 +295,8 @@ $('download').onclick=()=>{
     if(typeof v==='string' && /^[\s]*[=+\-@]/.test(s)) s="'"+s;
     return '"'+s.replaceAll('"','""')+'"';
   };
-  fields.push('ai_reason');
-  const csv=['批次,原序号,车辆配置名,价格(万元),年份,里程(公里),城市,列表时间,车系,年款,车型,配置版本,动力,标签,复核提示,价差提示,同组中位价(万元),低于同组中位价(万元),AI推荐理由',...visible.map(r=>fields.map(k=>cell(r[k])).join(','))];
+  fields.push('ai_reason','code','candidates');
+  const csv=['批次,原序号,车辆配置名,价格(万元),年份,里程(公里),城市,列表时间,车系,年款,车型,配置版本,动力,标签,复核提示,价差提示,同组中位价(万元),低于同组中位价(万元),AI推荐理由,车源编号,手机候选编号',...visible.map(r=>fields.map(k=>cell(r[k])).join(','))];
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob(['\ufeff'+csv.join('\r\n')],{type:'text/csv;charset=utf-8'}));
   a.download='GF_'+(favorites?'收藏':'匹配')+'_'+visible.length+'条.csv';

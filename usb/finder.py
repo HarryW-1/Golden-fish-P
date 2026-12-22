@@ -10,6 +10,7 @@ import webbrowser
 from urllib.parse import parse_qsl, urlsplit
 
 from gf_finder import search, LIMITS
+from gf_locate import locate
 from gf_cloud import AIError, Clarify, MODES, ai_search, models
 
 
@@ -43,9 +44,11 @@ class Handler(BaseHTTPRequestHandler):
                 and self.headers.get("Origin", "http://"+host) == "http://"+host)
 
     def do_POST(self):
-        if not self.allowed() or self.headers.get("X-GF-Action") != "search":
+        phone=self.path=="/api/locate"
+        if (not self.allowed() or self.headers.get("X-GF-Action") != ("locate" if phone else "search")
+                or (phone and not self.headers.get("Origin"))):
             return self.send({"error":"需要本机找车页面提交"},403)
-        if self.path != "/api/ai-search":
+        if not phone and self.path != "/api/ai-search":
             return self.send({"error":"无此路径"},404)
         if self.headers.get_content_type()!="application/json":
             return self.send({"error":"只接受 JSON 请求"},415)
@@ -55,6 +58,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请求长度有误")
             self.connection.settimeout(10)
             args=json.loads(self.rfile.read(length))
+            if phone:
+                try:
+                    return self.send(locate(args))
+                except RuntimeError as exc:
+                    return self.send({"error":str(exc)},409)
+                except (OSError,sqlite3.Error):
+                    return self.send({"error":"手机操作或本地保存失败，请核对手机画面和 USB 连接"},500)
             if (not isinstance(args,dict) or not {"model","q"}<=args.keys()<=ALLOWED|{"model"}
                     or any(not isinstance(v,(str,int,float)) or isinstance(v,bool) for v in args.values())):
                 raise ValueError("请检查找车参数")

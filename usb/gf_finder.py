@@ -71,6 +71,7 @@ def describe(record, run, pos, fingerprint, filters):
     badge = badge[1] if badge and series == "a6" else ""
     age = re.search(r"(?:^|\s)(?:0-)?(\d+)年(?:以下|以内|内)?(?:\s|$)", filters)
     return dict(id=fingerprint, run=run, row=pos, title=record["title"],
+                code=record.get("code",""), candidates=[],
                 year=record["year"], model_year=int(model_year or 0), km=record["km"],
                 price=record["price"], city=record["city"], time=record.get("timestamp", ""),
                 review=record.get("review", ""), tags=record.get("tags", ""),
@@ -88,6 +89,10 @@ def inventory(path=DB, scope="latest"):
     selected, rows, seen = [], [], set()
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
+        links=defaultdict(list)
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='phone_candidates'").fetchone():
+            for run,key,code in db.execute("SELECT run,fingerprint,code FROM phone_candidates ORDER BY checked_at DESC"):
+                links[run,key].append(code)
         runs = db.execute("SELECT run,filters,status FROM runs WHERE status LIKE '已到底%' ORDER BY run DESC")
         for run, filters, status in runs:
             if scope == "latest" and filters in seen:
@@ -97,7 +102,9 @@ def inventory(path=DB, scope="latest"):
             selected.append(dict(run=run, filters=filters, warning=warning))
             for pos, key, payload in db.execute(
                     "SELECT position,fingerprint,payload FROM observations WHERE run=? ORDER BY position", (run,)):
-                rows.append(describe(json.loads(payload), run, pos, key, filters))
+                item=describe(json.loads(payload), run, pos, key, filters)
+                item["candidates"]=links.get((run,key),[])
+                rows.append(item)
     return rows, selected
 
 

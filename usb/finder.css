@@ -106,6 +106,13 @@ td:last-child,th:last-child{text-align:center}
 footer{text-align:center;padding:25px 0 32px}
 dialog{border:0;border-radius:18px;width:min(510px,94%);color:var(--ink);padding:29px;box-shadow:0 16px 60px #03191326}
 dialog::backdrop{background:#091e1a73}
+.phone{margin-top:16px;background:#eef6f1;padding:16px;border-radius:12px}
+.phone p{font-size:13px;margin:6px 0 10px}
+#phoneActions{display:flex;flex-wrap:wrap;gap:8px}
+#phoneActions button{font-size:13px;white-space:normal}
+#phoneActions button+button{background:#fff;color:var(--green);border:1px solid var(--line)}
+#phoneStatus{font-weight:600;margin:10px 0 0;color:var(--green)}
+#phoneStatus:empty{display:none}
 dialog h2{margin-bottom:14px;padding-right:28px}
 dialog p{margin:12px 0;color:#506760;overflow-wrap:anywhere}
 dialog dl{display:grid;grid-template-columns:90px 1fr;gap:9px;padding:14px 0;border-block:1px solid var(--line)}

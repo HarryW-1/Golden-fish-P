@@ -3,7 +3,8 @@ import argparse
 import time
 
 from gf_cards import overlap
-from gf_device import Device
+from gf_device import Device, exclusive_phone
+from gf_identity import duplicates, reverse_visit
 from gf_output import Run
 from ui_probe import ROOT
 
@@ -17,7 +18,7 @@ def same_view(previous, page):
                for a,b in zip(old,new))
 
 
-def scan(device, run, start, limit, expect, resume=None):
+def scan(device, run, start, limit, expect, resume=None, *, verify=True):
     page = device.read()
     if any(v not in page.filters for v in expect):
         raise RuntimeError("列表与指定筛选条件不一致")
@@ -41,9 +42,23 @@ def scan(device, run, start, limit, expect, resume=None):
                 if not common:
                     raise RuntimeError("相邻屏没有重合，回查失败，无法保证连续")
             stalls = stalls+1 if same_view(previous,page) else 0
-        run.record(page,number,common,time.monotonic()-start)
+        run.record(page,number,common,time.monotonic()-start,preserve=True)
         if page.bottom and previous and previous.bottom and stalls:
-            return f"已到底，回查 {repairs} 次"
+            status=f"已到底，回查 {repairs} 次"
+            if isinstance(run,Run):
+                cars=list(run.items.values())
+                targets=duplicates(cars)
+                if targets:
+                    print(f"同参数 {len(targets)} 条，"+("回查车源编号" if verify else "保留待复核"),flush=True)
+                    found={}
+                    try:
+                        if verify:
+                            for pos,code in reverse_visit(device,page,cars,targets,limit*3):
+                                found[pos]=code
+                    finally:
+                        run.reconcile(targets,found)
+                    status+=f"，同参数核号 {len(found)}/{len(targets)}，同号合并 {len(cars)-len(run.items)} 条"
+            return status
         if stalls >= 2:
             raise RuntimeError("连续滑动无变化，未检测到底部提示")
         if number == limit:
@@ -51,15 +66,19 @@ def scan(device, run, start, limit, expect, resume=None):
         if stalls:
             time.sleep(.8)
         previous = page
-        if page.bottom:
+        if page.static:
+            time.sleep(.4)
+        elif page.bottom:
             device.swipe(page,.18,400)
         else:
             device.swipe(page)
         page = device.read()
 
 
+@exclusive_phone
 def main():
-    parser = argparse.ArgumentParser(description="GF 从当前列表向下采集，不点击、不联网")
+    parser = argparse.ArgumentParser(description="GF 从当前列表向下采集，同参数车源回查详情编号")
+    parser.add_argument("--list-only",action="store_true",help="只滑动列表，不打开详情")
     parser.add_argument("--native", action="store_true", help="仅用系统 UI Automator")
     parser.add_argument("--adaptive", action="store_true", help="短滑加速，遇到跳屏回退到常规速度")
     parser.add_argument("--resume",nargs="?",const="latest",metavar="ID",
@@ -77,7 +96,7 @@ def main():
     ok = False
     try:
         with device.reader(not args.native):
-            result = scan(device,run,start,args.limit,args.expect,args.resume)
+            result = scan(device,run,start,args.limit,args.expect,args.resume,verify=not args.list_only)
         status = result
         ok = not run.rejected
     except KeyboardInterrupt:

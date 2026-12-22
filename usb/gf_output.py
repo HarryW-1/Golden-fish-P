@@ -4,7 +4,7 @@ import json
 import re
 import sqlite3
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -55,12 +55,12 @@ def export_csv(path, cars):
     temp = path.with_suffix(".tmp")
     with temp.open("w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow("序号,车辆配置名,价格(万元),年份,里程(公里),城市,列表时间,车系,年款,车型,配置版本,动力,标签,价格(元),里程(万公里),同参数组,复核提示,列表备注".split(","))
+        writer.writerow("序号,车辆配置名,价格(万元),年份,里程(公里),城市,列表时间,车系,年款,车型,配置版本,动力,标签,价格(元),里程(万公里),同参数组,复核提示,列表备注,车源编号".split(","))
         for i, c in enumerate(cars, 1):
             key = signature(c)
             group = groups.setdefault(key, f"G{len(groups)+1:02}") if counts[key]>1 else ""
             row = [i, c.title, format(c.price, ".10g"), c.year, c.km, c.city, c.timestamp, *columns(c.title), c.tags,
-                   int(Decimal(str(c.price))*10000), format(Decimal(c.km)/10000, "f"), group, c.review, c.note]
+                   int(Decimal(str(c.price))*10000), format(Decimal(c.km)/10000, "f"), group, c.review, c.note, c.code]
             writer.writerow(map(safe, row))
     temp.replace(path)
 
@@ -71,6 +71,7 @@ class Run:
         self.directory = Path(root)/self.id
         self.directory.mkdir(parents=True)
         self.items = {}
+        self.merged = 0
         self.rejected = {}
         self.batch = Batch(self.directory)
         self.db = sqlite3.connect(self.directory.parent/"history.sqlite3")
@@ -126,15 +127,18 @@ class Run:
         print(f"从 {parent} 续采，已恢复 {len(self.items)} 条，重合 {common} 条")
         return common
 
-    def record(self, page, num, overlap, seconds):
+    def record(self, page, num, overlap, seconds, *, preserve=False):
         old = len(self.items)
         rejected = dict(self.rejected)
         for text in page.rejected:
             rejected.setdefault(text,num)
         pending = {}
         with self.db:
-            for car in page.cars:
+            for offset,car in enumerate(page.cars[overlap:]):
                 k = car.key()
+                if preserve and not car.code and (k in self.items or k in pending):
+                    car = replace(car, occurrence=f"{self.id}-{num}-{offset}")
+                    k = car.key()
                 if k in self.items or k in pending:
                     continue
                 pending[k] = car
@@ -154,6 +158,27 @@ class Run:
                      resumed_from=self.parent)
         print(json.dumps(stats,ensure_ascii=False),file=self.log,flush=True)
         print(f"第 {num} 屏  新增 {stats['added']}  累计 {stats['total']}  重合 {overlap}  {seconds:.1f} 秒",flush=True)
+
+    def reconcile(self, targets, found):
+        # Rewrite only this new batch after verification. Keep raw checkpoint keys.
+        result = {}
+        for pos,car in enumerate(self.items.values()):
+            if pos in found:
+                car = replace(car,code=found[pos],occurrence="")
+            elif pos in targets:
+                note = "同参数待核编号"
+                if note not in car.review:
+                    car = replace(car,review="；".join(filter(None,(car.review,note))))
+            result.setdefault(car.key(),car)
+        with self.db:
+            self.db.execute("DELETE FROM observations WHERE run=?",(self.id,))
+            for i,(key,car) in enumerate(result.items(),1):
+                if self.db.execute("SELECT 1 FROM observations WHERE fingerprint=? LIMIT 1",(key,)).fetchone():
+                    self.batch.seen.add(key)
+                self.db.execute("INSERT INTO observations VALUES (?,?,?,?)",
+                                (self.id,i,key,json.dumps(asdict(car),ensure_ascii=False)))
+        self.merged=len(self.items)-len(result)
+        self.items=result
 
     def finish(self, result):
         self.log.close()
