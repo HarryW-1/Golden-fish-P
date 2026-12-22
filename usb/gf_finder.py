@@ -79,6 +79,12 @@ def describe(record, run, pos, fingerprint, filters):
                 badge=badge, max_age=int(age[1]) if age else None)
 
 
+def filter_summary(raw):
+    """Present only labels intended for display. Raw headers still anchor scans."""
+    parts=raw.replace("搜索品牌、车型、发车人", "").split()
+    return " · ".join(p for p in parts if p not in {"搜索","筛选","重置","价格"}) or "未记录条件"
+
+
 def inventory(path=DB, scope="latest"):
     """Union of the newest completed run for each filter, or all completed runs."""
     if scope not in ("latest", "history"):
@@ -99,7 +105,7 @@ def inventory(path=DB, scope="latest"):
                 continue
             seen.add(filters)
             warning = "数量不一致" in status or bool(re.search(r"未解析片段 [1-9]|范围外数据", status))
-            selected.append(dict(run=run, filters=filters, warning=warning))
+            selected.append(dict(run=run, filters=filter_summary(filters), warning=warning))
             for pos, key, payload in db.execute(
                     "SELECT position,fingerprint,payload FROM observations WHERE run=? ORDER BY position", (run,)):
                 item=describe(json.loads(payload), run, pos, key, filters)

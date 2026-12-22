@@ -42,7 +42,7 @@ class FieldChanged(RuntimeError):
 
 def settled(page, previous, *, adaptive):
     """Two coherent reads are required, even when motion is already slow."""
-    if previous is None or previous.area != page.area or (page.keys, page.rejected, page.bottom) != (
+    if previous is None or previous.area != page.area or previous.other_start!=page.other_start or (page.keys, page.rejected, page.bottom) != (
             previous.keys, previous.rejected, previous.bottom):
         return False
     height = page.area[3] - page.area[1]

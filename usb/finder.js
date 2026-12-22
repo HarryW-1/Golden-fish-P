@@ -174,15 +174,15 @@ function details(r){
     (r.review||r.caution?'<p class="warn">'+esc(r.review||r.caution)+'</p>':'')+
       '<dl>'+items.map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl>'+
     '<section class="phone"><b>'+(r.code?'车源编号 '+esc(r.code):'原始记录没有车源编号')+'</b>'+
-    '<p>手机请停在金鱼塘找车首页或列表。定位会替换筛选条件，最多打开车源详情，联系车商由你操作。</p>'+
-    '<div id="phoneActions"></div><p role="status" id="phoneStatus"></p></section>'+
+    '<p>手机请停在金鱼塘找车首页或列表。定位会切换至'+esc(r.city)+'，核对车型、年份和里程。若列表时间变晚，将先询问你是否打开。联系车商由你操作。</p>'+
+    '<p role="status" id="phoneStatus"></p><div id="phoneActions"></div></section>'+
     '<p>按列表标价、里程和年款做乐观比较。车况、手续和在售状态尚未核实。</p>');
   phonePanel(r);
 }
 let locating=false;
 function phonePanel(r){
   const actions=$('phoneActions'),status=$('phoneStatus');
-  function button(label,code){
+  function button(label,code,confirm){
     const b=document.createElement('button');
     b.className='primary';
     b.textContent=label;
@@ -190,19 +190,32 @@ function phonePanel(r){
       if(locating){status.textContent='手机正在定位另一条车源，请稍后再试。';return}
       locating=true;
       actions.querySelectorAll('button').forEach(el=>el.disabled=true);
-      status.textContent='正在手机上核对车型、里程和编号，请保持亮屏，暂时不要操作手机…';
+      status.textContent='正在手机上核对城市、车型、里程和列表时间，请保持亮屏，暂时不要操作手机…';
       try{
         const res=await fetch('/api/locate',{method:'POST',headers:{'Content-Type':'application/json','X-GF-Action':'locate'},
-          body:JSON.stringify({run:r.run,id:r.id,code})});
+          body:JSON.stringify({run:r.run,id:r.id,code,confirm})});
         const result=await res.json();
         if(!res.ok)throw new Error(result.error||'定位失败，请核对手机画面');
-        status.textContent=result.message+(result.code?' 编号 '+result.code+' · 当前标价 '+price(result.price)+' 万元':'');
-        if(result.status!=='matched'){
+        status.textContent=result.message+(result.code?' 编号 '+result.code+' · '+result.time+'。'+result.summary:'');
+        if(result.status==='confirm'){
+          actions.replaceChildren();
+          for(const c of result.options){
+            const p=document.createElement('p');
+            p.textContent='原列表时间 '+c.old_time+' → '+c.time+'。'+c.summary;
+            actions.append(p);
+            button('确认打开这条详情',code,c.confirm);
+          }
+          const cancel=document.createElement('button');
+          cancel.textContent='暂不打开';
+          cancel.className='primary';
+          cancel.onclick=()=>{draw();status.textContent='已取消，手机停在列表。'};
+          actions.append(cancel);
+        }else if(result.status!=='matched'){
           const choices=result.choices||[result];
           r.candidates=[...new Set([...choices.map(c=>c.code),...(r.candidates||[])])];
           draw(choices);
-        }
-      }catch(e){status.textContent=e.message}
+        }else draw();
+      }catch(e){if(confirm)draw();status.textContent=e.message}
       finally{locating=false;actions.querySelectorAll('button').forEach(el=>el.disabled=false)}
     };
     actions.append(b);
@@ -212,7 +225,7 @@ function phonePanel(r){
     button(r.code?'在手机上定位原车源':'在手机上查找候选');
     if(!r.code)for(const code of r.candidates||[]){
       const c=choices.find(v=>v.code===code);
-      button('打开候选 '+code+(c?' · '+price(c.price)+' 万'+(c.time?' · '+c.time:''):''),code);
+      button('打开候选 '+code+(c?' · '+c.time+' · '+c.summary:''),code);
     }
   }
   draw();

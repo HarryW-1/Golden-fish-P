@@ -111,7 +111,8 @@ dialog::backdrop{background:#091e1a73}
 #phoneActions{display:flex;flex-wrap:wrap;gap:8px}
 #phoneActions button{font-size:13px;white-space:normal}
 #phoneActions button+button{background:#fff;color:var(--green);border:1px solid var(--line)}
-#phoneStatus{font-weight:600;margin:10px 0 0;color:var(--green)}
+#phoneStatus{font-weight:600;margin:10px 0;color:var(--green)}
+#phoneActions p{width:100%;margin:4px 0 0;border-top:1px solid var(--line);padding-top:8px}
 #phoneStatus:empty{display:none}
 dialog h2{margin-bottom:14px;padding-right:28px}
 dialog p{margin:12px 0;color:#506760;overflow-wrap:anywhere}

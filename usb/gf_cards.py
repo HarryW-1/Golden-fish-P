@@ -14,6 +14,7 @@ YEAR = re.compile(r"((?:19|20)\d{2})款")
 LABEL = re.compile(r"^(?:检测|在店|降价|新到|已检|置顶|急售|推荐)$")
 MILEAGE = re.compile(r"((?:19|20)\d{2})年\s*[/|丨]\s*([\d.]+万?(?:公里|千米|km))", re.I)
 BOTTOM = re.compile("已经到底|已到底|没有更多|到底了|全部加载完")
+SORT_NAMES = ("排序","最新发布","价格最低","价格最高","年限最近","最近降价","里程最高","里程最低")
 
 
 @dataclass
@@ -25,6 +26,7 @@ class Page:
     rejected: list[str]
     positions: tuple
     static: bool = False
+    other_start: int | None = None
 
     @property
     def keys(self):
@@ -97,7 +99,7 @@ def parse_page(root):
     static = not areas
     if static:
         # Short, filtered Flutter results have neither a scroll flag nor footer.
-        if not {"排序","品牌","价格","筛选","重置"}.issubset(texts):
+        if not {"品牌","价格","筛选","重置"}.issubset(texts) or texts.isdisjoint(SORT_NAMES):
             return None
         end = max(r[3] for r,t,_ in values if t=="重置")
         rows = [r for r,t,_ in values if STAMP.search(t) and MILEAGE.search(t)]
@@ -136,7 +138,10 @@ def parse_page(root):
     # after a complete scroll. A clipped last card rules out a visible footer.
     footer = bool(positions and bottom-positions[-1][1] >= .02*(bottom-top)
                   and any(BOTTOM.search(t) for t in texts))
-    return Page(cards, area, header, footer or static, rejected, tuple(positions), static)
+    divider=next((r[1] for r,t,_ in values if t=="以下为其他城市的车源"
+                  and top<=r[1]<bottom and r[2]-r[0]>.8*(right-left)),None)
+    boundary=None if divider is None else sum(y<divider for y,b in positions)
+    return Page(cards, area, header, footer or static, rejected, tuple(positions), static, boundary)
 
 
 def overlap(before, after):

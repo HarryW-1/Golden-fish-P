@@ -5,7 +5,7 @@ import re
 import time
 from collections import Counter
 
-from gf_cards import PACKAGE, RECT
+from gf_cards import PACKAGE, RECT, SORT_NAMES
 from gf_device import FieldChanged
 from listings import BLOCKED, normalize
 from ui_probe import hierarchy
@@ -99,7 +99,7 @@ def labels(fields):
 
 
 def listing(fields):
-    return {"品牌","价格","筛选","排序"}.issubset(labels(fields)) and "高级筛选" not in labels(fields)
+    return listing_header(fields) and "价格" in labels(fields) and "高级筛选" not in labels(fields)
 
 
 def panel(fields):
@@ -107,7 +107,23 @@ def panel(fields):
 
 
 def listing_header(fields):
-    return {"品牌","筛选","排序"}.issubset(labels(fields))
+    names=labels(fields)
+    return {"品牌","筛选"}.issubset(names) and not names.isdisjoint(SORT_NAMES)
+
+
+def city_button(fields):
+    if not listing(fields) or "默认排序" in labels(fields):
+        raise RuntimeError("请将金鱼塘停在找车首页或列表，关闭浮层")
+    top=only((n for n in fields if n.text=="筛选" and n.active),"筛选入口").rect[1]
+    width=max(n.rect[2] for n in fields)
+    return only((n for n in fields if n.active and not n.edit and n.rect[3]<=top
+                 and n.rect[2]<width*.42 and re.fullmatch(r"[\u3400-\u9fff·]{2,15}",n.text)),"顶部城市")
+
+
+def city_box(fields):
+    if "地区选择" not in labels(fields) or listing_header(fields):
+        raise RuntimeError("已离开地区选择")
+    return only((n for n in fields if n.active and n.edit and n.rect[0]==0),"城市搜索框")
 
 
 def search_box(fields):
@@ -189,6 +205,64 @@ class Form:
                 if attempt==2:
                     raise
                 time.sleep(.25)
+
+    def city(self,name):
+        if not re.fullmatch(r"[\u3400-\u9fff·]{2,15}",name) or name=="全国":
+            raise ValueError("缺少有效的车源城市")
+        current=city_button(self.read())
+        if current.text==name:
+            return
+        self.tap(current)
+        a=self.wait(lambda s:"地区选择" in labels(s),"未进入地区选择")
+        box=city_box(a)
+        if box.text:
+            raise RuntimeError("城市框已有内容，未覆盖")
+        # Flutter can expose the field before the page entrance animation ends.
+        time.sleep(.35)
+        for _ in range(3):
+            box=city_box(self.read())
+            if box.text:
+                raise RuntimeError("城市框已有内容，未覆盖")
+            if box.focus:
+                break
+            self.tap(box,.36)
+            time.sleep(.25)
+        self.wait(lambda s:city_box(s).focus,"城市输入框未聚焦")
+        for i in range(len(name)):
+            self.write(city_box,name[:i],name[:i+1])
+            self.wait(lambda s:city_box(s).text==name[:i+1],"城市文字回读错误")
+        a=self.wait(lambda s:"搜索" in labels(s),"没有城市搜索按钮")
+        box=city_box(a)
+        self.tap(only((n for n in a if n.text=="搜索" and n.active and not n.edit
+                       and box.rect[1]<=n.rect[1]<n.rect[3]<=box.rect[3]),"城市搜索按钮"))
+        def candidates(s):
+            field=city_box(s)
+            if field.text!=name:
+                raise RuntimeError("城市搜索内容已变化")
+            return [n for n in s if n.active and not n.edit and n.text==name and n.rect[0]==0
+                    and n.rect[1]>=field.rect[3] and n.rect[2]>=.85*field.rect[2]]
+        a=self.wait(candidates,"未找到精确城市，未选择其他地区")
+        self.tap(only(candidates(a),"目标城市"))
+        self.wait(lambda s:listing(s) and city_button(s).text==name,"城市切换未通过回读")
+        time.sleep(.45)
+        print("已核对城市",name)
+
+    def sort_by(self,name):
+        if name not in SORT_NAMES:
+            raise ValueError("未知的采集排序")
+        a=self.read()
+        city_button(a)
+        current=only((n for n in a if n.active and n.text in SORT_NAMES
+                      and n.rect[0]<max(f.rect[2] for f in a)*.20),"排序入口")
+        if current.text==name:
+            return
+        self.tap(current)
+        a=self.wait(lambda s:{"默认排序","价格最低","最新发布"}<=labels(s),"未打开排序菜单")
+        choice="默认排序" if name=="排序" else name
+        self.tap(only((n for n in a if n.active and n.text==choice
+                       and n.rect[1]>=current.rect[3]),"原采集排序"))
+        self.wait(lambda s:listing(s) and "默认排序" not in labels(s) and name in labels(s),"排序未核实")
+        time.sleep(.5)
 
     def search(self,query):
         query=query_text(query)
