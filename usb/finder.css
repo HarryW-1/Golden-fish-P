@@ -17,6 +17,8 @@ header{background:#fff;border-bottom:1px solid var(--line);margin-bottom:24px}
 nav{margin-left:48px;gap:30px;height:100%}
 nav button{font-size:15px;color:var(--dim);height:100%;border-radius:0;padding:0 7px;position:relative}
 nav .on{color:var(--green);font-weight:700}
+nav a{align-self:center;color:var(--dim);text-decoration:none;font-size:15px;padding:5px}
+.phone select{width:100%;margin:0 0 10px}
 nav .on:after{content:"";height:3px;background:var(--green);position:absolute;bottom:0;left:0;right:0}
 #count,#total{font-size:13px;background:#e5eee8;color:#226350;border-radius:20px;padding:1px 9px}
 .status{margin-left:auto;color:#47615b;font-size:13px;gap:9px}
@@ -128,3 +130,7 @@ dt{color:var(--dim)}dd{margin:0}
 @media(max-width:580px){
 .bar{gap:4px}.status{font-size:0;gap:0}nav{margin-left:auto}nav button{font-size:14px}#count{padding:0 6px}.intro{padding:18px 15px}.car{top:2px;width:40%;opacity:.65}h1{font-size:20px;margin-bottom:14px}.query{padding:4px 5px 4px 11px;gap:8px}.query input{font-size:15px}.primary{padding:8px 15px;min-height:38px}.examples{margin-top:10px}.examples button{padding:2px 6px}.examples button:nth-last-child(-n+2){display:none}h2{font-size:17px}#why{font-size:12px}.line{margin:15px 0 9px;gap:6px}.toolbar{padding:10px 0}#adjust{padding:6px 8px}#filters{padding:12px;gap:9px}#filters>*{min-width:0}.foot{gap:5px;padding:12px 8px;font-size:12px}.foot button{padding:4px 6px}footer{font-size:11px}.scroll td:first-child{min-width:170px}.scroll td:nth-last-child(2),th:nth-last-child(2){display:none}
 }
+#pendingStock[aria-pressed=true],#goneStock[aria-pressed=true]{background:#086550;color:white}
+.age-note{display:inline-block;margin:5px 0 0 6px;padding:2px 7px;border-radius:5px;font-size:12px;line-height:1.5;color:#804502;background:#fff2d8;white-space:normal}
+.pick .age-note,#detail>.age-note{margin:9px 0 0}
+.age-note.overdue{background:#ffe7e4;color:#a12019;font-weight:700;border-left:3px solid #bd352b}

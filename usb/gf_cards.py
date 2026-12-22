@@ -121,6 +121,11 @@ def parse_page(root):
             continue
         if "拍卖车源" in t or "起拍价" in t:
             continue
+        # The two-column promotion carousel can include a range such as
+        # "110公里" in its model title. It isn't a regular listing card.
+        if (x2-x<.65*(right-left) and not STAMP.search(t)
+                and re.match(r"^[￥¥]?\d+(?:\.\d+)?万\s*\n",t) and YEAR.search(t)):
+            continue
         if not (DISTANCE.search(normalize(t)) or STAMP.search(t) or
                 (YEAR.search(t) and x2-x > .8*(right-left))):
             continue

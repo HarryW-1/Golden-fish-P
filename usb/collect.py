@@ -5,7 +5,7 @@ import time
 from gf_cards import overlap
 from gf_device import Device, exclusive_phone
 from gf_identity import duplicates, reverse_visit
-from gf_output import Run
+from gf_output import Run,model_year_match
 from ui_probe import ROOT
 
 
@@ -18,7 +18,10 @@ def same_view(previous, page):
                for a,b in zip(old,new))
 
 
-def scan(device, run, start, limit, expect, resume=None, *, verify=True):
+def scan(device, run, start, limit, expect, resume=None, *, verify=True,progress=None,model_year=None):
+    if isinstance(run,Run):
+        device.history_path=run.directory.parent/"history.sqlite3"
+        device.read_source="collect"
     page = device.read()
     if any(v not in page.filters for v in expect):
         raise RuntimeError("列表与指定筛选条件不一致")
@@ -43,11 +46,15 @@ def scan(device, run, start, limit, expect, resume=None, *, verify=True):
                     raise RuntimeError("相邻屏没有重合，回查失败，无法保证连续")
             stalls = stalls+1 if same_view(previous,page) else 0
         run.record(page,number,common,time.monotonic()-start,preserve=True)
+        if progress:
+            progress(len(run.items),number)
         if page.bottom and previous and previous.bottom and stalls:
             status=f"已到底，回查 {repairs} 次"
             if isinstance(run,Run):
                 cars=list(run.items.values())
                 targets=duplicates(cars)
+                if model_year:
+                    targets={i for i in targets if model_year_match(cars[i],model_year)}
                 if targets:
                     print(f"同参数 {len(targets)} 条，"+("回查车源编号" if verify else "保留待复核"),flush=True)
                     found={}

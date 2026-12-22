@@ -2,15 +2,19 @@
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from contextlib import closing
+from datetime import datetime, timezone
 from decimal import Decimal
 import json
 from pathlib import Path
 import re
 import sqlite3
+import time
 from statistics import median
 import unicodedata
 
 from gf_output import columns
+from gf_sightings import card_candidates, timing, follow_time
+from gf_availability import exists
 
 
 DB = Path(__file__).resolve().parent / "output/runs/history.sqlite3"
@@ -85,31 +89,114 @@ def filter_summary(raw):
     return " · ".join(p for p in parts if p not in {"搜索","筛选","重置","价格"}) or "未记录条件"
 
 
+def checked_quotes(db):
+    """Only verified cards. A different quote or an unlinked number cannot refresh an old price."""
+    if not exists(db,"listing_sightings"):
+        return {}
+    checked={}
+    for code,price,stamp in db.execute("""SELECT code,price_yuan,max(checked_utc)
+            FROM listing_sightings WHERE card_key IS NOT NULL AND price_yuan IS NOT NULL
+            AND checked_utc IS NOT NULL GROUP BY code,price_yuan"""):
+        try:
+            checked[code,price]=datetime.strptime(stamp,"%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            continue
+    return checked
+
+
+def run_time(run):
+    try:
+        return datetime.strptime(run,"%Y%m%d_%H%M%S_%f").timestamp()
+    except (ValueError,OverflowError,OSError):
+        return 0
+
+
+def freshness(checked,now):
+    # Keep this separate from review, which controls ranking and peer comparisons.
+    if not checked or checked>now:
+        return dict(verified_at="",age_days=None,age_level="unknown",age_note="核实时间待确认")
+    age=now-checked
+    days=int(age//86400)
+    level="old" if age>7*86400 else "notice" if age>3*86400 else "recent"
+    note="" if level=="recent" else f"{days} 天前核实"
+    if level=="old":
+        note=("核实已超过 7 天" if days==7 else note)+"，请复核"
+    return dict(verified_at=datetime.fromtimestamp(checked).strftime("%Y-%m-%d %H:%M:%S"),
+                age_days=days,age_level=level,age_note=note)
+
+
 def inventory(path=DB, scope="latest"):
     """Union of the newest completed run for each filter, or all completed runs."""
-    if scope not in ("latest", "history"):
-        raise ValueError("批次范围应为 latest 或 history")
+    if scope not in ("latest","history","pending","delisted"):
+        raise ValueError("未知数据范围")
     path = Path(path)
     if not path.is_file():
         return [], []
     selected, rows, seen = [], [], set()
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
+        observed=defaultdict(list)
+        times=timing(db)
+        for key,code in card_candidates(db):
+            observed[key].append(code)
         links=defaultdict(list)
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='phone_candidates'").fetchone():
             for run,key,code in db.execute("SELECT run,fingerprint,code FROM phone_candidates ORDER BY checked_at DESC"):
                 links[run,key].append(code)
-        runs = db.execute("SELECT run,filters,status FROM runs WHERE status LIKE '已到底%' ORDER BY run DESC")
+        tracked=exists(db,"gf_stock_links")
+        checks=checked_quotes(db)
+        now=time.time()
+        batch_times={}
+        wanted={"pending":1,"delisted":2}.get(scope)
+        revisit=set()
+        if tracked and scope!="history":
+            revisit={r[0] for r in db.execute("SELECT DISTINCT last_run FROM gf_stock WHERE misses=? OR reopened=1",(wanted or 1,))}
+        sql="""SELECT o.position,o.fingerprint,o.payload,NULL,NULL,NULL,NULL,NULL,0,NULL FROM observations o"""
+        if tracked:
+            sql="""SELECT o.position,o.fingerprint,o.payload,s.misses,s.first_miss,s.second_miss,s.last_run,s.last_key,s.reopened,s.code
+                   FROM observations o LEFT JOIN gf_stock_links l ON l.run=o.run AND l.fingerprint=o.fingerprint
+                   LEFT JOIN gf_stock s ON s.id=l.stock"""
+        runs = db.execute("""SELECT run,filters,status FROM runs WHERE status LIKE '已到底%'
+          OR (status LIKE '增量完成%' AND (? != 'latest' OR run>=strftime('%Y%m%d_%H%M%S','now','localtime','-24 hours')))
+          ORDER BY run DESC""",(scope,))
         for run, filters, status in runs:
-            if scope == "latest" and filters in seen:
+            inc=status.startswith("增量完成")
+            older=scope=="latest" and not inc and filters in seen
+            if (older or wanted) and run not in revisit:
                 continue
-            seen.add(filters)
+            if not inc:
+                seen.add(filters)
             warning = "数量不一致" in status or bool(re.search(r"未解析片段 [1-9]|范围外数据", status))
-            selected.append(dict(run=run, filters=filter_summary(filters), warning=warning))
-            for pos, key, payload in db.execute(
-                    "SELECT position,fingerprint,payload FROM observations WHERE run=? ORDER BY position", (run,)):
+            selected.append(dict(run=run, filters=filter_summary(filters), warning=warning,incremental=inc))
+            for pos,key,payload,misses,first,second,last,latest_key,reopened,stock_code in db.execute(
+                    sql+" WHERE o.run=? ORDER BY o.position",(run,)):
+                misses=misses or 0
+                if wanted and (misses!=wanted or last!=run or latest_key!=key):
+                    continue
+                if scope=="latest" and (misses==2 or (older and (not (misses==1 or reopened) or last!=run))
+                        or (latest_key and key!=latest_key)):
+                    continue
                 item=describe(json.loads(payload), run, pos, key, filters)
-                item["candidates"]=links.get((run,key),[])
+                label=["有采集记录","首次缺失 · 待核","连续两次缺失 · 推定下架"][misses]
+                if reopened:
+                    label="已在手机重新核实"
+                stale=bool(latest_key and key!=latest_key)
+                # A miss, publication time or later price must never make data look newer.
+                batch=last if last and not stale else run
+                if batch not in batch_times:
+                    batch_times[batch]=run_time(batch)
+                price=int(Decimal(str(item["price"]))*10000)
+                detail=checks.get((item["code"] or stock_code,price),0) if not stale else 0
+                item.update(freshness(max(batch_times[batch],detail),now))
+                item.update(misses=misses,availability=label,first_miss=first,second_miss=second,stale=stale)
+                if misses or stale:
+                    item["review"]="；".join(filter(None,[label if misses else "", "已有更新记录" if stale else "",item["review"]]))
+                if not item["code"]:
+                    item["candidates"]=list(dict.fromkeys(links.get((run,key),[])+observed.get(key,[])))
+                _,effective=follow_time(times,item["code"],item["candidates"],item["time"])
+                if effective!=item["time"]:
+                    item["published_at"]=item["time"]
+                    item["time"]=effective
                 rows.append(item)
     return rows, selected
 
@@ -286,7 +373,7 @@ def select(data, runs, cities, filters, sort="rank"):
         rows.sort(key=lambda r:r[sort], reverse=sort in ("year","time"))
     family = filters.get("series")
     counts = {s:sum(r["series"]==s for r in unique.values()) for s in SERIES}
-    prices = [r["price"] for r in rows]
+    prices = [r["price"] for r in rows if not r.get("misses") and not r.get("stale")]
     return dict(filters=filters, total=len(rows), inventory=len(unique), runs=runs,
                 series_counts=counts, series_name=SERIES.get(family), cities=cities,
                 review=sum(bool(r["review"]) for r in rows),

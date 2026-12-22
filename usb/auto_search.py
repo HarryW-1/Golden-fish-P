@@ -5,6 +5,7 @@ import json
 import time
 
 from collect import scan
+import gf_availability as stock
 from gf_device import Device, exclusive_phone
 from gf_form import CATEGORIES, Form, UNITS, query_text, ranges_for
 from gf_output import Run
@@ -79,18 +80,27 @@ def audit(cars,ranges):
 
 @exclusive_phone
 def execute(query,ranges,choices,preview,limit):
+    started=time.time_ns()
     start=time.monotonic()
     device=Device(adaptive=True)
     print("即将替换当前列表条件，搜索",query,flush=True)
     with device.reader(True,form=True):
-        verified,total=Form(device).apply(query,ranges,choices)
+        form=Form(device)
+        verified,total=form.apply(query,ranges,choices)
+        plan=dict(kind="search",query=query,ranges=ranges,options=choices,city=form.result_city)
+        verified.append(form.result_city)
     elapsed=time.monotonic()-start
     print(f"已完成搜索和条件核对，用时 {elapsed:.2f} 秒")
-    if preview or total==0:
+    if preview:
+        return 0
+    if total==0:
+        device.check()
+        print(stock.zero(ROOT/"output"/"runs"/"history.sqlite3",plan,started))
         return 0
     if limit is None:
         limit=max(300,(total or 0)+10)
     run=Run(ROOT/"output"/"runs")
+    run.plan,run.expected,run.started=plan,total,started
     print("输出目录",run.directory)
     metadata={"关键词":query,"自定义范围":ranges,"选项":choices,"回读标签":verified,
               "页面显示数量":total,"搜索耗时秒":round(elapsed,2)}
@@ -125,7 +135,7 @@ def execute(query,ranges,choices,preview,limit):
             ok=False
         message=(f"{result}  共 {count} 条，未解析片段 {len(run.rejected)} 个，"
                  f"待复核 {sum(bool(c.review) for c in run.items.values())} 条，总用时 {duration:.2f} 秒")
-        run.finish(message)
+        message=run.finish(message)
         save()
         print(message)
     return 0 if ok else 1

@@ -1,0 +1,46 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+#includeYear{width:auto;accent-color:var(--green);vertical-align:middle}
+#yearOption{cursor:pointer;margin:10px 0 0;color:var(--green)}
+:root{--ink:#132f29;--muted:#61756f;--line:#d9e4dd;--green:#086550;--mint:#ebf6f0}
+body{margin:0;background:#f4f6f3;color:var(--ink);font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+button,textarea,input,select{font:inherit;color:inherit}
+button,a{cursor:pointer}
+button{padding:7px 14px;border:1px solid var(--line);background:white;border-radius:9px;font-weight:600}
+button:hover{border-color:var(--green);color:var(--green)}
+button:disabled{opacity:.55;cursor:wait}
+a{text-decoration:none;color:inherit}
+header{background:white;border-bottom:1px solid var(--line)}
+.wrap{width:min(1160px,92%);margin:auto}
+.bar,.brand,nav,.intro,.metrics,.qhead,.jobtop,.jobfoot,.examples{display:flex;align-items:center;gap:12px}
+.bar{height:70px}.brand{font-size:20px;font-weight:700;gap:8px}
+nav{height:100%;margin-left:34px;gap:26px;font-size:15px}
+nav b{color:var(--green);height:100%;display:grid;align-items:center;border-bottom:3px solid}
+#online{margin-left:auto;color:var(--green);font-weight:600}#refresh{font-size:13px}
+.intro,.qhead,.jobtop{justify-content:space-between}
+.intro{padding:30px 0 22px}h1,h2,h3,p{margin:0}h1{font-size:27px;letter-spacing:.5px}h2{font-size:18px}
+p,#poll{color:var(--muted)}.metrics{gap:25px;color:var(--muted);font-size:13px}.metrics>div{min-width:74px;border-left:1px solid var(--line);padding-left:18px}
+strong{display:block;font-size:27px;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.2}
+.grid{display:grid;grid-template-columns:minmax(340px, .77fr) 1.33fr;gap:24px;align-items:start;padding-bottom:42px}
+section{padding:24px;background:white;border:1px solid var(--line);border-radius:18px;min-width:0}
+.modes{margin-top:20px;display:flex;background:#f1f5f2;padding:4px;border-radius:11px}
+.modes button{flex:1;border:none;background:transparent;color:var(--muted)}
+.modes [aria-pressed=true]{color:white;background:var(--green);box-shadow:0 2px 5px #13312616}
+label{display:block;font-weight:600;margin:17px 0 6px}
+textarea,input,select{border:1px solid #cbdad2;border-radius:9px;padding:10px 12px;width:100%;background:#fff}textarea{resize:vertical}
+:focus-visible{outline:3px solid #42b59446;outline-offset:2px}
+.examples{flex-wrap:wrap;gap:6px;margin-top:7px}.examples button{border:0;background:var(--mint);color:var(--green);font-weight:400;padding:5px 8px;font-size:12px}
+.note,.hint,#poll,.jobfoot,.job p{font-size:13px}
+.note{margin-top:9px}
+.primary{width:100%;margin-top:21px;border:0;background:#ff883f;padding:12px;font-size:15px}.primary:hover{color:var(--ink);background:#ff9c5e}
+#message:not(:empty){margin-top:12px;color:var(--green)}#message.error,.error{color:#a83d19}
+.queue{padding-bottom:18px}.preview,.hint{margin-top:18px;border-radius:12px;padding:14px;background:#f3f7f5}.preview{color:var(--green);background:var(--mint)}
+.empty{display:grid;place-items:center;align-content:center;text-align:center;min-height:310px;padding:30px;color:var(--muted)}
+.empty b{font-size:17px;color:var(--ink);margin:14px 0 4px}
+.empty svg{width:68px;height:68px;fill:none;stroke:#478874;stroke-width:1.5;background:var(--mint);border-radius:20px;padding:16px}
+.job{border-top:1px solid var(--line);margin-top:16px;padding-top:17px;overflow-wrap:anywhere}
+.job h3{font-size:16px}.job p{margin-top:5px}.jobfoot{gap:8px;margin-top:12px;flex-wrap:wrap}.jobfoot b{margin-right:auto}
+.jobfoot button{padding:5px 12px}
+.state{font-size:12px;flex:none;border-radius:6px;color:#50635d;padding:4px 9px;background:#eff2f0}
+.running,.waiting,.done{background:var(--mint);color:var(--green)}.failed,.stopping{background:#fff1e8;color:#a14614}
+@media(max-width:820px){.grid{grid-template-columns:1fr;gap:15px}.intro{align-items:start}.metrics{display:none}nav{margin-left:auto;gap:13px}.bar{gap:8px}.brand{font-size:16px}.brand svg{width:30px}#online{display:none}section{padding:18px}.empty{min-height:170px}#refresh{padding:6px}.intro{padding:18px 0}h1{font-size:23px}}

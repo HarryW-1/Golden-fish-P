@@ -1,5 +1,6 @@
 """ADB transport. Only the host can request gestures, never the temporary reader."""
 import hashlib
+from contextvars import ContextVar
 from functools import wraps
 import queue
 import secrets
@@ -9,30 +10,54 @@ import time
 from contextlib import contextmanager
 
 from gf_cards import PACKAGE, parse_page
-from ui_probe import ROOT, Probe, hierarchy
+from gf_sightings import DEFAULT_DB
+from ui_probe import ROOT, Probe, hierarchy, connected
 
 JAR = ROOT/"reader"/"GfReader.jar"
 SHA256 = "1f6648e614266b2331dd5be427163e256f5f187170bf72eb4b93f814efd37db0"
 
 
+ADB = ROOT/"platform-tools"/"adb.exe"
+_serial=ContextVar("gf_serial",default=None)
+_cancel=ContextVar("gf_cancel",default=None)
+
+
+def phones():
+    return connected(ADB)
+
+
+@contextmanager
+def phone_session(serial=None,cancel=None):
+    """One Windows byte-range lock per ADB serial, shared by CLI and web workers."""
+    import msvcrt
+    serial=serial or Probe(str(ADB)).command[-1]
+    if serial not in phones():
+        raise RuntimeError("指定手机离线或未授权")
+    key=hashlib.sha256(serial.encode()).hexdigest()
+    path=ROOT/"output"/"locks"/(key+".lock")
+    path.parent.mkdir(exist_ok=True,parents=True)
+    with path.open("a+b") as f:
+        f.seek(0)
+        try:
+            msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+        except OSError:
+            raise RuntimeError("该手机已有 GF 操作，请稍后重试") from None
+        s=_serial.set(serial)
+        c=_cancel.set(cancel)
+        try:
+            yield
+        finally:
+            _cancel.reset(c)
+            _serial.reset(s)
+            f.seek(0)
+            msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
+
+
 def exclusive_phone(fn):
-    """One GF writer across the finder, manual collector and auto search on Windows."""
     @wraps(fn)
     def guarded(*args,**kwargs):
-        import msvcrt
-        path=ROOT/"output"/".phone.lock"
-        path.parent.mkdir(exist_ok=True)
-        with path.open("a+b") as f:
-            f.seek(0)
-            try:
-                msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
-            except OSError:
-                raise RuntimeError("另一项 GF 手机操作正在进行，请稍后重试") from None
-            try:
-                return fn(*args,**kwargs)
-            finally:
-                f.seek(0)
-                msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
+        with phone_session(kwargs.pop("serial",None)):
+            return fn(*args,**kwargs)
     return guarded
 
 
@@ -63,18 +88,24 @@ def collapsed_banner(signature, page):
 
 
 class Device:
+    expected_chips = None
+
     def __init__(self, *, adaptive=False):
-        self.adb = Probe(str(ROOT/"platform-tools"/"adb.exe"))
+        self.adb = Probe(str(ADB),_serial.get())
         self.window = self.adb.focus()
         if self.window.split()[-1].split("/")[0] != PACKAGE:
             raise RuntimeError("请将金鱼塘车源列表置于前台")
         self.filters = None
+        self.history_path = DEFAULT_DB
+        self.read_source = "detail"
         self.proc = None
         self.adaptive = adaptive
         self.samples = 0
         self.swipes = 0
 
     def check(self):
+        if _cancel.get() is not None and _cancel.get().is_set():
+            raise RuntimeError("用户已停止任务")
         if self.adb.focus() != self.window:
             raise RuntimeError("前台窗口已改变，已停止")
 
@@ -176,6 +207,14 @@ class Device:
                     previous = None
                     continue
                 raise RuntimeError("未确认金鱼塘车源列表，已停止")
+            if self.expected_chips is not None and self.filters is None:
+                from gf_form import verify_chips
+                try:
+                    start=page.filters.index("筛选")+1
+                    end=page.filters.index("重置",start)
+                except ValueError:
+                    raise RuntimeError("采集前未找到完整的车型筛选栏") from None
+                verify_chips(page.filters[start:end],self.expected_chips)
             signature = page.filters, page.area
             if self.filters is None:
                 self.filters = signature

@@ -3,6 +3,8 @@ import csv
 import json
 import re
 import sqlite3
+import time
+import gf_availability as stock
 from collections import Counter
 from dataclasses import asdict, replace
 from datetime import datetime
@@ -10,7 +12,17 @@ from decimal import Decimal
 from pathlib import Path
 
 from gf_cards import YEAR, overlap
+from gf_sightings import connect
+from gf_plan import year_label
 from listings import Batch, Listing
+
+
+def model_year_match(car,bounds):
+    years=YEAR.findall(car.title)
+    if len(years)!=1:
+        return None
+    lo,hi=bounds
+    return (lo or 1900)<=int(years[0])<=(hi or 2100)
 
 
 def columns(title):
@@ -67,14 +79,25 @@ def export_csv(path, cars):
 
 class Run:
     def __init__(self, root):
+        self.started=time.time_ns()
+        self.plan=self.expected=self.raw_count=None
+        self.stock_summary=""
         self.id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         self.directory = Path(root)/self.id
-        self.directory.mkdir(parents=True)
+        while True:
+            try:
+                self.directory.mkdir(parents=True)
+                break
+            except FileExistsError:
+                self.id=datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                self.directory=Path(root)/self.id
         self.items = {}
         self.merged = 0
+        self.unrated=[]
+        self.year_range=None
         self.rejected = {}
         self.batch = Batch(self.directory)
-        self.db = sqlite3.connect(self.directory.parent/"history.sqlite3")
+        self.db = connect(self.directory.parent/"history.sqlite3")
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS observations (
                 run TEXT, position INTEGER, fingerprint TEXT, payload TEXT,
@@ -94,7 +117,8 @@ class Run:
         """Create a new run. Never append to, or replace, the original files."""
         sql = """SELECT c.run,c.filters,c.tail,c.rejected
                  FROM checkpoints c JOIN runs r ON c.run=r.run
-                 WHERE r.status NOT LIKE '已到底%' AND c.run<>?"""
+                 WHERE r.status NOT LIKE '已到底%' AND r.status NOT LIKE '增量%'
+                 AND r.filters NOT LIKE '% 新到' AND c.run<>?"""
         args = [self.id]
         if source == "latest":
             sql += " AND NOT EXISTS (SELECT 1 FROM checkpoints child WHERE child.parent=c.run)"
@@ -134,6 +158,7 @@ class Run:
             rejected.setdefault(text,num)
         pending = {}
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
             for offset,car in enumerate(page.cars[overlap:]):
                 k = car.key()
                 if preserve and not car.code and (k in self.items or k in pending):
@@ -170,27 +195,60 @@ class Run:
                 if note not in car.review:
                     car = replace(car,review="；".join(filter(None,(car.review,note))))
             result.setdefault(car.key(),car)
+        self.merged=len(self.items)-len(result)
+        self.replace_rows(result)
+
+    def keep_latest(self,count):
+        selected=sorted(self.items.items(),key=lambda pair:pair[1].timestamp,reverse=True)[:count]
+        self.replace_rows(dict(selected))
+
+    def keep_model_year(self,bounds):
+        self.raw_count=len(self.items)+self.merged
+        selected={}
+        for key,car in self.items.items():
+            matched=model_year_match(car,bounds)
+            if matched:
+                selected[key]=car
+            elif matched is None:
+                self.unrated.append({"reason":"车源标题无明确年款，未纳入结果","listing":asdict(car)})
+        self.replace_rows(selected,year_label(bounds))
+        self.year_range=bounds
+
+    def replace_rows(self,result,condition=None):
         with self.db:
+            if condition:
+                self.db.execute("UPDATE runs SET filters=filters||' '||? WHERE run=?",(condition,self.id))
             self.db.execute("DELETE FROM observations WHERE run=?",(self.id,))
             for i,(key,car) in enumerate(result.items(),1):
                 if self.db.execute("SELECT 1 FROM observations WHERE fingerprint=? LIMIT 1",(key,)).fetchone():
                     self.batch.seen.add(key)
                 self.db.execute("INSERT INTO observations VALUES (?,?,?,?)",
                                 (self.id,i,key,json.dumps(asdict(car),ensure_ascii=False)))
-        self.merged=len(self.items)-len(result)
         self.items=result
 
     def finish(self, result):
         self.log.close()
-        with self.db:
-            self.db.execute("UPDATE runs SET status=? WHERE run=?", (result,self.id))
-        self.db.close()
+        try:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                if result.startswith(("已到底","增量完成")):
+                    count=self.raw_count if self.raw_count is not None else len(self.items)+self.merged
+                    reason=stock.verified_scan(self.plan,self.expected,count,self,result)
+                    self.stock_summary=stock.complete(self.db,self.id,self.items,self.plan,
+                                                      self.started,not reason,reason)
+                    result+="；"+self.stock_summary
+                self.db.execute("UPDATE runs SET status=? WHERE run=?", (result,self.id))
+        finally:
+            self.db.close()
         (self.directory/"采集结果.txt").write_text(result+"\n", encoding="utf-8-sig")
-        if self.items:
+        if self.items or self.year_range:
             export_csv(self.directory/"车源.csv", list(self.items.values()))
+        if self.items:
             self.batch.add(self.items.values(), "金鱼塘 USB 列表")
             self.batch.save()
         review = [{"screen":n, "text":t} for t,n in self.rejected.items()]
+        review.extend(self.unrated)
         review += [{"row":i,"reason":car.review,"listing":asdict(car)}
                    for i,car in enumerate(self.items.values(),1) if car.review]
         (self.directory/"待复核.json").write_text(json.dumps(review,ensure_ascii=False,indent=2),encoding="utf-8")
+        return result

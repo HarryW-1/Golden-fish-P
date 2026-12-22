@@ -19,7 +19,7 @@
 </svg>
 <header><div class="wrap bar">
 <div class="logo"><svg width="43" height="33" viewBox="0 0 54 40" aria-hidden="true"><path d="M0 2 17 14 31 4 53 19 34 34 17 26 0 38 7 20Z" fill="#f47833"/><path d="m0 2 17 12 17 20L7 20Z" fill="#e65424"/><path d="m17 14 14-10 22 15Z" fill="#ffab56"/><circle cx="41" cy="18" r="2.5" fill="#153731"/></svg>金鱼车源</div>
-<nav><button id="home" class="on">找车</button><button id="saved">收藏 <span id="count">0</span></button></nav>
+<nav><button id="home" class="on">找车</button><button id="saved">收藏 <span id="count">0</span></button><a href="/collect">采集</a></nav>
 <button class="status" id="sources"><i></i><span id="db">本地车源库</span></button>
 <button class="icon" id="refresh" title="重新读取本地车源" aria-label="刷新"><svg><use href="#reload"/></svg></button>
 </div></header>
@@ -64,6 +64,7 @@
 <div class="examples">试试<button>全部 A6L</button><button>30 万内的 45 四驱 A6</button><button>奔驰 C260L</button><button>宝马 5系</button></div>
 </div></section>
 <div id="tools" class="toolbar"><div id="tags"></div>
+<button id="pendingStock">首次缺失</button><button id="goneStock">推定下架</button>
 <button id="broaden" class="link" hidden></button>
 <button id="adjust" aria-expanded="false"><svg><use href="#sliders"/></svg>更多筛选</button><button id="reset">清空</button></div>
 <form id="filters" hidden class="box">
@@ -73,7 +74,7 @@
 <label>最早年份<input type="number" name="min_year" min="1900" max="2100" placeholder="不限"></label>
 <label>最晚年份<input type="number" name="max_year" min="1900" max="2100" placeholder="不限"></label>
 <label>城市<select name="city" id="city"><option value="">不限</option></select></label>
-<label>数据范围<select name="scope"><option value="latest">各条件最新批次</option><option value="history">全部历史批次</option></select></label>
+<label>数据范围<select name="scope"><option value="latest">最新批次与待核车源</option><option value="pending">首次缺失 · 待核</option><option value="delisted">推定下架</option><option value="history">全部历史批次</option></select></label>
 <button class="primary">应用筛选</button></form>
 <div id="message" role="status"></div>
 <div id="receipt" hidden aria-live="polite"></div>

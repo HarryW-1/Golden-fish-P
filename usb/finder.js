@@ -53,22 +53,27 @@ function diff(r) {
 function facts(r){
   return '<div class="facts"><span>'+r.year+' 年</span><span>'+fmt(r.km)+' 公里</span><span>'+icon('pin')+esc(r.city)+'</span></div>';
 }
+function ageNote(r){
+  if(!r.age_note)return '';
+  return '<span class="age-note'+(r.age_level==='old'?' overdue':'')+'" title="'+esc(r.verified_at||'')+'">'+esc(r.age_note)+'</span>';
+}
 function card(r,i){
   return '<article class="pick" data-id="'+esc(r.id)+'"><div class="cardtop"><span class="rank">'+['首选','推荐 02','推荐 03'][i]+'</span><button class="name" title="'+esc(r.title)+'">'+esc(label(r))+'</button>'+star(r)+'</div>'+
-    '<div class="subtitle">'+esc(subtitle(r))+'</div><div class="money">'+price(r.price)+'<small>万</small></div>'+facts(r)+
+    '<div class="subtitle">'+esc(subtitle(r))+'</div><div class="money">'+price(r.price)+'<small>万</small></div>'+facts(r)+ageNote(r)+
     '<div class="reason">'+diff(r)+(r.caution?' <span class="warn">低价待核实</span>':'')+'</div>'+
     (r.ai_reason?'<div class="explain"><b>AI 推荐理由</b> · '+esc(r.ai_reason)+'</div>':'')+'</article>';
 }
 function row(r) {
   const flag=r.review || (r.caution?'低价待核实':'');
-  return '<tr data-id="'+esc(r.id)+'"><td><button class="name">'+esc(label(r))+'</button><small>'+esc(subtitle(r))+(flag?' <span class="warn">'+esc(flag)+'</span>':'')+'</small></td>'+
+  return '<tr data-id="'+esc(r.id)+'"><td><button class="name">'+esc(label(r))+'</button><small>'+esc(subtitle(r))+(flag?' <span class="warn">'+esc(flag)+'</span>':'')+ageNote(r)+'</small></td>'+
     '<td><b>'+price(r.price)+'</b></td><td>'+r.year+'</td><td>'+fmt(r.km)+'</td><td>'+esc(r.city)+'</td><td>'+esc(r.time.slice(0,16))+'</td><td>'+star(r)+'</td></tr>';
 }
 function chips(f){
   const labels=[data.series_name,f.badge && f.badge+' TFSI',f.drive,f.city,f.electric && 'e-tron',
     f.model_year && f.model_year+'款',f.year && f.year+'年',f.age && '采集车龄 ≤ '+f.age+' 年',
     ...(f.terms||[]),...(f.exclude_terms||[]).map(t=>'排除 '+t),
-    ({km:'低里程优先',price:'低价优先',year:'新年款优先'})[f.priority],applied.get('scope')==='history' && '全部历史'];
+    ({km:'低里程优先',price:'低价优先',year:'新年款优先'})[f.priority],
+    ({history:'全部历史',pending:'待核 1/2',delisted:'推定下架 2/2'})[applied.get('scope')]];
   for (const [k,t,u] of [['min_price','≥ ',' 万'],['max_price','≤ ',' 万'],['max_km','≤ ',' 公里'],['min_year','≥ ',' 年'],['max_year','≤ ',' 年']]){
     if(k in f) labels.push(t+fmt(f[k])+u);
   }
@@ -110,10 +115,16 @@ function render(to=1){
   $('highlights').hidden=favorites || !data.recommendations.length;
   $('picks').innerHTML=favorites?'':data.recommendations.map(id=>current.get(id)).map(card).join('');
   $('total').textContent=fmt(visible.length)+' 条';
-  $('listname').textContent=favorites?'我的收藏':'全部匹配';
-  $('summary').textContent=favorites?'仅显示历史库内可查的收藏':(data.total?'中位价 '+fmt(data.median)+' 万'+(data.review?' · '+data.review+' 条待复核':''):'');
+  const scope=applied.get('scope');
+  const audit=scope==='pending'||scope==='delisted';
+  $('pendingStock').setAttribute('aria-pressed',String(scope==='pending'));
+  $('goneStock').setAttribute('aria-pressed',String(scope==='delisted'));
+  $('listname').textContent=favorites?'我的收藏':({pending:'首次缺失 · 待核',delisted:'推定下架',history:'历史匹配'})[scope]||'全部匹配';
+  $('summary').textContent=favorites?'仅显示历史库内可查的收藏':audit?'不参与推荐和比价，可打开车源核查':[
+    data.median!=null?'中位价 '+fmt(data.median)+' 万':'',data.review?data.review+' 条待复核':''].filter(Boolean).join(' · ');
   $('empty').hidden=!!visible.length;
   $('empty').textContent=!data.inventory?'暂无已采集到底的数据。请先运行 search-usb.bat。':favorites?'这里还没有可显示的收藏。点击车源右侧的心形图标即可收藏。':'没有匹配的本地车源。可清空条件，或先采集更大范围的列表。';
+  if(audit&&!data.inventory)$('empty').textContent=scope==='pending'?'目前没有首次缺失的车源。首次完整核查未找到时，车源会出现在这里。':'目前没有推定下架的车源。连续两次有效核查都未找到才会标记，再次确认出现后自动恢复。';
   $('pages').hidden=$('download').disabled=!visible.length;
   $('results').hidden=false;
   paginate(to);
@@ -169,19 +180,30 @@ function show(html){
 function details(r){
   const source=data.runs.find(s=>s.run===r.run);
   const items=[['列表年份',r.year+' 年'],['里程',fmt(r.km)+' 公里'],['城市',r.city],['列表时间',r.time],['同组比较',diff(r)+'（'+r.peers+' 条可比）'],['来源',day(r.run)+' · CSV 第 '+r.row+' 条'],['采集条件',source.filters],['批次目录',r.run]];
+  items.unshift(['在售核查',r.availability+'（'+r.misses+'/2）']);
+  items.unshift(['最近核实',r.verified_at||'时间待确认']);
+  if(r.first_miss)items.push(['首次未找到',day(r.first_miss)]);
+  if(r.second_miss)items.push(['再次未找到',day(r.second_miss)]);
   show('<h2>'+esc(r.title)+'</h2><div class="money">'+price(r.price)+'<small>万</small></div>'+
+    ageNote(r)+
     (r.ai_reason?'<p>AI 推荐理由 · '+esc(r.ai_reason)+'</p>':'')+
     (r.review||r.caution?'<p class="warn">'+esc(r.review||r.caution)+'</p>':'')+
+      (r.published_at?'<p>详情发布时间 '+esc(r.published_at)+' · 已按更新时间定位</p>':'')+
       '<dl>'+items.map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl>'+
     '<section class="phone"><b>'+(r.code?'车源编号 '+esc(r.code):'原始记录没有车源编号')+'</b>'+
     '<p>手机请停在金鱼塘找车首页或列表。定位会切换至'+esc(r.city)+'，核对车型、年份和里程。若列表时间变晚，将先询问你是否打开。联系车商由你操作。</p>'+
-    '<p role="status" id="phoneStatus"></p><div id="phoneActions"></div></section>'+
+    '<select aria-label="定位手机" id="locDevice"><option value="">单机自动选择 · 多机请指定</option></select><p role="status" id="phoneStatus"></p><div id="phoneActions"></div></section>'+
     '<p>按列表标价、里程和年款做乐观比较。车况、手续和在售状态尚未核实。</p>');
   phonePanel(r);
 }
 let locating=false;
 function phonePanel(r){
   const actions=$('phoneActions'),status=$('phoneStatus');
+  const device=$('locDevice');
+  fetch('/api/phones').then(res=>res.json()).then(({phones})=>{
+    for(const id of phones||[])device.add(new Option(id,id));
+    if(phones?.length===1)device.value=phones[0];
+  }).catch(()=>{});
   function button(label,code,confirm){
     const b=document.createElement('button');
     b.className='primary';
@@ -193,11 +215,15 @@ function phonePanel(r){
       status.textContent='正在手机上核对城市、车型、里程和列表时间，请保持亮屏，暂时不要操作手机…';
       try{
         const res=await fetch('/api/locate',{method:'POST',headers:{'Content-Type':'application/json','X-GF-Action':'locate'},
-          body:JSON.stringify({run:r.run,id:r.id,code,confirm})});
+          body:JSON.stringify({run:r.run,id:r.id,code,confirm,serial:device.value||undefined})});
         const result=await res.json();
         if(!res.ok)throw new Error(result.error||'定位失败，请核对手机画面');
         status.textContent=result.message+(result.code?' 编号 '+result.code+' · '+result.time+'。'+result.summary:'');
-        if(result.status==='confirm'){
+        if(result.status==='absent'){
+          lastAI=null;
+          draw();
+          await run(request());
+        }else if(result.status==='confirm'){
           actions.replaceChildren();
           for(const c of result.options){
             const p=document.createElement('p');
@@ -215,6 +241,7 @@ function phonePanel(r){
           r.candidates=[...new Set([...choices.map(c=>c.code),...(r.candidates||[])])];
           draw(choices);
         }else draw();
+        if(result.code && r.misses){lastAI=null;await run(request())}
       }catch(e){if(confirm)draw();status.textContent=e.message}
       finally{locating=false;actions.querySelectorAll('button').forEach(el=>el.disabled=false)}
     };
@@ -231,7 +258,7 @@ function phonePanel(r){
   draw();
 }
 $('why').onclick=()=>show('<h2>如何选出推荐车源</h2><p>在本次匹配结果中，按车系和动力标号分组。没有标号时按车型分组。不同年款和选装可能在同一组。</p><p>默认标价越低占 60%，里程越少占 25%，年款越新占 15%。各项按组内排名计算，同值取平均名次，再从各组综合排序取前三条。若 AI 提取了低价、低里程或新年款偏好，Python 先按偏好排序，综合排名用于打破平局。</p><p>待复核记录保留在清单中，不参与推荐或同组比价。同组少于 3 条不显示价差。低于同组中位价超过 20% 时提醒核实。清单顶部中位价包含全部匹配记录。</p><p>乐观估计假设车况相同，仅供确定看车顺序，不判断实际价值或成交价。AI 文字仅作参考，请核对列表数据。</p>');
-$('sources').onclick=()=>{if(data) show('<h2>本地采集批次</h2><p>仅使用已滚动到底的批次。默认每组条件取最新一次，跨批次按采集指纹去重。记录可能已下架或重复发布。</p>'+data.runs.map(s=>'<p><b>'+esc(day(s.run))+'</b> '+(s.warning?'需核对批次':'')+'<br>'+esc(s.filters)+'</p>').join(''))};
+$('sources').onclick=()=>{if(data) show('<h2>本地采集批次</h2><p>默认每组条件取最新完整批次，加上最近 24 小时的全国新到增量，跨批次按采集指纹去重。记录可能已下架或重复发布。</p>'+data.runs.map(s=>'<p><b>'+esc(day(s.run))+'</b> '+(s.incremental?'新到增量 ':'')+(s.warning?'需核对批次':'')+'<br>'+esc(s.filters)+'</p>').join(''))};
 $('close').onclick=()=>$('popup').close();
 $('popup').onclick=e=>{if(e.target===$('popup')) $('popup').close()};
 $('results').onclick=e=>{
@@ -251,12 +278,15 @@ function view(mode) {
   $('home').classList.toggle('on',!mode);
   $('saved').classList.toggle('on',mode);
   collapse();
-  if(!mode&&lastAI){
-    ++seq;
-    data=lastAI.data; applied=lastAI.applied;
-    $('message').textContent='';
-    sortAI();
-    return;
+  if(!mode&&lastAI&&data){
+    const history=new Map(data.rows.map(r=>[r.id,r]));
+    if(lastAI.data.rows.every(r=>history.get(r.id)?.misses===r.misses&&history.get(r.id)?.stale===r.stale)){
+      ++seq;
+      data=lastAI.data; applied=lastAI.applied;
+      $('message').textContent='';
+      sortAI();
+      return;
+    }
   }
   run();
 }
@@ -276,6 +306,12 @@ function example(q,keepScope=false){
 }
 $('home').onclick=()=>view(false);
 $('saved').onclick=()=>view(true);
+for(const [id,scope] of [['pendingStock','pending'],['goneStock','delisted']]){
+  $(id).onclick=()=>{
+    $('filters').elements.scope.value=applied?.get('scope')===scope?'latest':scope;
+    example('',true);
+  };
+}
 function sortAI(){
   const key=$('sort').value;
   const rows=[...lastAI.data.rows];
@@ -308,8 +344,8 @@ $('download').onclick=()=>{
     if(typeof v==='string' && /^[\s]*[=+\-@]/.test(s)) s="'"+s;
     return '"'+s.replaceAll('"','""')+'"';
   };
-  fields.push('ai_reason','code','candidates');
-  const csv=['批次,原序号,车辆配置名,价格(万元),年份,里程(公里),城市,列表时间,车系,年款,车型,配置版本,动力,标签,复核提示,价差提示,同组中位价(万元),低于同组中位价(万元),AI推荐理由,车源编号,手机候选编号',...visible.map(r=>fields.map(k=>cell(r[k])).join(','))];
+  fields.push('ai_reason','code','candidates','availability','misses','first_miss','second_miss','verified_at','age_note');
+  const csv=['批次,原序号,车辆配置名,价格(万元),年份,里程(公里),城市,列表时间,车系,年款,车型,配置版本,动力,标签,复核提示,价差提示,同组中位价(万元),低于同组中位价(万元),AI推荐理由,车源编号,手机候选编号,在售核查,连续缺失次数,首次缺失批次时间,再次缺失批次时间,最近核实,时效提醒',...visible.map(r=>fields.map(k=>cell(r[k])).join(','))];
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob(['\ufeff'+csv.join('\r\n')],{type:'text/csv;charset=utf-8'}));
   a.download='GF_'+(favorites?'收藏':'匹配')+'_'+visible.length+'条.csv';

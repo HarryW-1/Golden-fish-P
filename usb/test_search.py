@@ -15,6 +15,54 @@ def control(text, bounds="[0,20][1080,110]", edit=False, focus=False):
 
 
 class SearchTests(unittest.TestCase):
+    def ct6(self,extra="新到"):
+        row=[control("全国","[188,140][398,283]"),control("排序"),control("品牌"),control("价格"),control("筛选","[1012,294][1377,426]"),
+             control("凯迪拉克CT6","[53,465][318,532]"),control("","[318,469][378,529]"),
+             control("重置","[1175,463][1403,534]"),control("新到","[0,720][110,800]")]
+        if extra:
+            row.extend([replace(control(extra,"[423,465][510,532]"),active=False),
+                        control("","[518,469][578,529]")])
+        return row
+
+    @patch("gf_form.time.sleep")
+    def test_inherited_feed_filter(self,_):
+        device=Mock()
+        f=Form(device)
+        f.search=Mock(return_value=("凯迪拉克CT6",self.ct6()))
+        f.total=28
+        def read():
+            if device.adb.run.called:
+                f.total=899
+                return self.ct6("")
+            return self.ct6()
+        f.read=read
+        self.assertEqual(f.apply("凯迪拉克CT6",{},{}),(["凯迪拉克CT6"],899))
+        device.adb.run.assert_called_once_with("shell","input","tap","548","499")
+        self.assertEqual(device.expected_chips,("凯迪拉克CT6",))
+
+    def test_no_guess_after_filter_change(self):
+        for frames in [[self.ct6("未知条件")],[self.ct6()[:-1]],[self.ct6(),self.ct6("在店")]]:
+            device=Mock()
+            f=Form(device)
+            f.read=Mock(side_effect=frames)
+            with self.assertRaises(RuntimeError):
+                f.clear_inherited("凯迪拉克CT6")
+            device.adb.run.assert_not_called()
+
+    @patch("gf_device.parse_page")
+    def test_late_feed_filter(self,parse):
+        d=Device.__new__(Device)
+        d.proc=d.filters=None
+        d.samples=0
+        d.adaptive=False
+        d.check=Mock()
+        d.snapshot=Mock(return_value=b"<hierarchy></hierarchy>")
+        d.expected_chips=("凯迪拉克CT6",)
+        parse.return_value=Page([], (0,571,1440,2940),
+            ("全国","排序","品牌","价格","筛选","凯迪拉克CT6","新到","重置"),False,[],())
+        with self.assertRaisesRegex(RuntimeError,"新到"):
+            d.read()
+
     @patch("sys.argv",["auto_search.py"])
     @patch("builtins.input",side_effect=["宝马5系","5","26 28","1","","","","","","A"])
     def test_wizard(self, _):

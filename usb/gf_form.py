@@ -158,6 +158,38 @@ def chip_match(key,pair,chips):
     return None
 
 
+def filter_row(fields):
+    """Only the strip aligned with 重置, never card badges or home tabs."""
+    if not listing(fields) or "默认排序" in labels(fields):
+        raise RuntimeError("未确认车型筛选栏")
+    header=only((f for f in fields if f.text=="筛选" and f.active),"结果页筛选按钮")
+    reset=only((f for f in fields if f.text=="重置" and f.active and
+                header.rect[3]<=f.rect[1]<header.rect[3]+2*(header.rect[3]-header.rect[1])),"筛选栏重置")
+    x,t,_,b=reset.rect
+    return [f for f in fields if not f.edit and f.rect[2]<=x and
+            t<=(f.rect[1]+f.rect[3])/2<=b and f.rect[3]-f.rect[1]<=2*(b-t)]
+
+
+def chip_close(fields,target,name):
+    row=filter_row(fields)
+    only((f for f in row if f.text==target),"目标车型标签")
+    chip=only((f for f in row if f.text==name),name+"标签")
+    _,t,x,b=chip.rect
+    h=b-t
+    return only((f for f in row if f.active and not f.text and
+                 0<=f.rect[0]-x<=h*.35 and abs(f.rect[1]+f.rect[3]-t-b)<h*.3 and
+                 .55*h<=f.rect[2]-f.rect[0]<=1.3*h and .55*h<=f.rect[3]-f.rect[1]<=1.3*h),
+                name+"标签关闭按钮")
+
+
+def verify_chips(actual,expected):
+    extra=Counter(actual)-Counter(expected)
+    if extra:
+        raise RuntimeError("手机存在额外筛选条件："+"、".join(sorted(extra))+"，已停止采集")
+    if Counter(expected)-Counter(actual):
+        raise RuntimeError("手机筛选标签不完整，已停止采集")
+
+
 class Form:
     def __init__(self,device):
         self.device=device
@@ -182,12 +214,13 @@ class Form:
                 raise RuntimeError(reason)
             time.sleep(.10)
 
-    def tap(self,field,ratio=.5):
+    def tap(self,field,ratio=.5,*,guard=None):
         if not field.active:
             raise RuntimeError("目标控件不可操作")
         self.device.check()
-        if not any(f.bounds==field.bounds and f.text==field.text and f.active and f.edit==field.edit
-                   for f in self.read()):
+        current=self.read()
+        if (guard and guard(current)!=field) or not any(
+                f.bounds==field.bounds and f.text==field.text and f.active and f.edit==field.edit for f in current):
             raise RuntimeError("目标控件已移动，未执行点击")
         l,t,r,b=field.rect
         self.device.adb.run("shell","input","tap",str(int(l+(r-l)*ratio)),str((t+b)//2))
@@ -207,13 +240,22 @@ class Form:
                 time.sleep(.25)
 
     def city(self,name):
-        if not re.fullmatch(r"[\u3400-\u9fff·]{2,15}",name) or name=="全国":
+        if not re.fullmatch(r"[\u3400-\u9fff·]{2,15}",name):
             raise ValueError("缺少有效的车源城市")
         current=city_button(self.read())
         if current.text==name:
             return
         self.tap(current)
         a=self.wait(lambda s:"地区选择" in labels(s),"未进入地区选择")
+        if name=="全国":
+            time.sleep(.45)
+            a=self.read()
+            city_box(a)
+            self.tap(only((n for n in a if n.text=="全国" and n.active and not n.edit
+                           and n.rect[1]>=city_box(a).rect[3]),"全国入口"))
+            self.wait(lambda s:listing(s) and city_button(s).text=="全国","未确认全国，已停止")
+            time.sleep(.65)
+            return
         box=city_box(a)
         if box.text:
             raise RuntimeError("城市框已有内容，未覆盖")
@@ -379,12 +421,29 @@ class Form:
         self.tap(only((n for n in s if n.text==choice and n.active and n.rect[0]>0
                        and title.rect[3]<=n.rect[1]<next_top),choice))
 
+    def clear_inherited(self,target):
+        fields=self.wait(lambda a:listing(a) and "重置" in labels(a) and target in labels(a),
+                         "未找到车型筛选栏")
+        # A search launched from a home tab can silently inherit its filter.
+        for name in ("新到","新能源","检测报告","降价"):
+            if name==target or name not in labels(filter_row(fields)):
+                continue
+            close=chip_close(fields,target,name)
+            self.tap(close,guard=lambda s:chip_close(s,target,name))
+            self.total=None
+            fields=self.wait(lambda a:listing(a) and target in labels(a) and "重置" in labels(a)
+                             and name not in labels(filter_row(a)),f"未能清除继承的{name}条件")
+            print("已移除首页附带条件",name)
+        verify_chips([f.text for f in filter_row(fields) if f.text],[target])
+        return fields
+
     def apply(self,query,ranges,options):
         ranges=ranges_for(ranges)
         for key,value in options.items():
             if key not in CATEGORIES or value not in CATEGORIES[key]:
                 raise ValueError("未知选项 "+key)
         target,s=self.search(query)
+        s=self.clear_inherited(target)
         if ranges or options:
             self.tap(only((n for n in s if n.text=="筛选" and n.active),"筛选按钮"),.72)
             self.wait(panel,"未打开高级筛选")
@@ -406,9 +465,8 @@ class Form:
             s=self.read()
         if not listing(s):
             raise RuntimeError("结果不在列表页")
-        header=only((f for f in s if f.text=="筛选" and f.active),"结果页筛选按钮")
-        chips=Counter(f.text for f in s if header.rect[3]<=f.rect[1]<header.rect[3]*1.38
-                      and f.text and f.text!="重置" and len(f.text)<64)
+        actual=[f.text for f in filter_row(s) if f.text]
+        chips=Counter(actual)
         if target not in chips:
             raise RuntimeError("车型标签未确认")
         verified=[target]
@@ -422,6 +480,12 @@ class Form:
                        c==value+"("+key+")" or c==key+"："+value)),key+"标签")
             chips[chip]-=1
             verified.append(chip)
+        verify_chips(actual,verified)
+        self.result_city=city_button(s).text
+        if getattr(self,"expected_city",None) and self.expected_city!=self.result_city:
+            raise RuntimeError("结果页城市与计划不一致，已停止")
+        # Freeze the phone chips before callers append city/sort to verified.
+        self.device.expected_chips=tuple(verified)
         self.device.check()
         print("筛选结果", " / ".join(verified), "总数",self.total if self.total is not None else "未显示")
         return verified,self.total

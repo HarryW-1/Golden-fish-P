@@ -3,8 +3,10 @@ from collections import Counter
 from decimal import Decimal
 import re
 import time
+from datetime import datetime
 
 from gf_cards import nodes, parse_page, overlap, STAMP, MILEAGE, YEAR
+from gf_sightings import save
 from listings import normalize
 from ui_probe import hierarchy
 
@@ -16,6 +18,19 @@ def signature(c):
 def raw_key(c):
     from dataclasses import replace
     return replace(c, occurrence="", code="").key()
+
+
+def detail_times(root):
+    fields={"发布时间":set(),"更新时间":set()}
+    for _,text,_ in nodes(root):
+        m=re.fullmatch(r"(发布时间|更新时间)\s*[:：]?\s*(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)",text)
+        if m:
+            try:
+                datetime.strptime(m[2],"%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                continue
+            fields[m[1]].add(m[2])
+    return tuple(next(iter(s)) if len(s)==1 else None for s in fields.values())
 
 
 def detail_code(root, car):
@@ -31,7 +46,7 @@ def detail_code(root, car):
         code = re.fullmatch(r"车源编号:?([0-9]{5,12})", text)
         if code:
             codes.append((b, code[1]))
-        title = re.sub(r"^(?:在店|降价|新到|已检|置顶|急售|推荐|检测)*", "", text)
+        title = re.sub(r"^(?:寄售车|在店|降价|新到|已检|置顶|急售|推荐|检测)*", "", text)
         if title and (title == expected or title in (expected+"自动挡", expected+"手动挡")):
             titles.append((y,b))
         amount = re.fullmatch(r"[¥￥]?(\d+(?:\.\d{1,4})?)万元?", text)
@@ -100,8 +115,10 @@ def open_card(device,page,i):
     last = ""
     for _ in range(24 if device.proc else 2):
         device.check()
-        code=detail_code(hierarchy(device.snapshot()),car)
+        root=hierarchy(device.snapshot())
+        code=detail_code(root,car)
         if code and last == code:
+            save(device.history_path,code,car,device.read_source,detail_times(root))
             return code
         last = code
         time.sleep(.15)

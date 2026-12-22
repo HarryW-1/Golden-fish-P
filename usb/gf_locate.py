@@ -12,8 +12,15 @@ from gf_device import Device, exclusive_phone
 from gf_finder import DB, describe, SERIES, compact
 from gf_form import Form, ranges_for, query_text, COUNT
 from gf_identity import signature, fits, open_card, back, reverse_visit
+from gf_sightings import card_candidates, timing, follow_time, connect
+from dataclasses import replace
 from listings import Listing
 from ui_probe import hierarchy
+from gf_availability import locate_miss
+
+
+class VerifiedAbsent(RuntimeError):
+    """A completed phone search, not a network, navigation or parsing failure."""
 
 
 def lookup(args,path=DB,*,with_sort=False):
@@ -26,7 +33,7 @@ def lookup(args,path=DB,*,with_sort=False):
         raise ValueError("仅支持按已有采集记录定位")
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as db:
         row=db.execute("""SELECT o.payload,r.filters FROM observations o JOIN runs r ON r.run=o.run
-            WHERE o.run=? AND o.fingerprint=? AND r.status LIKE '已到底%'""",
+            WHERE o.run=? AND o.fingerprint=? AND (r.status LIKE '已到底%' OR r.status LIKE '增量完成%')""",
             (args["run"],args["id"])).fetchone()
         if not row:
             raise ValueError("找不到已完成的采集记录")
@@ -34,10 +41,18 @@ def lookup(args,path=DB,*,with_sort=False):
         car=Listing(**record)
         code=args.get("code",car.code)
         if code and code!=car.code:
-            if (car.code or not db.execute("SELECT 1 FROM sqlite_master WHERE name='phone_candidates'").fetchone()
-                or not db.execute("SELECT 1 FROM phone_candidates WHERE run=? AND fingerprint=? AND code=?",
-                    (args["run"],args["id"],code)).fetchone()):
+            linked=(db.execute("SELECT 1 FROM sqlite_master WHERE name='phone_candidates'").fetchone()
+                    and db.execute("SELECT 1 FROM phone_candidates WHERE run=? AND fingerprint=? AND code=?",
+                        (args["run"],args["id"],code)).fetchone())
+            if car.code or (not linked and (args["id"],code) not in card_candidates(db)):
                 raise ValueError("编号不属于此条记录的手机候选")
+        if with_sort:
+            ids=[v for k,v in card_candidates(db) if k==args["id"]]
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='phone_candidates'").fetchone():
+                ids.extend(v for v, in db.execute("SELECT code FROM phone_candidates WHERE run=? AND fingerprint=?",
+                                                 (args["run"],args["id"])))
+            code,stamp=follow_time(timing(db),code,ids,car.timestamp)
+            car=replace(car,timestamp=stamp)
     desc=describe(record,args["run"],0,args["id"],row[1])
     # Prefer the original model chip, including models outside the built-in series.
     chips=row[1].partition("筛选 ")[2].split()
@@ -139,6 +154,10 @@ def walk(device,target,code,verified,total,limit=60,*,approved=None):
     end=len(cars) if page.other_start is None else len(cars)-len(page.cars)+page.other_start
     matches=[i for i,c in enumerate(cars[:end]) if similar(c,target)]
     if not matches:
+        if (approved is None and total is not None and total==end and not fragments
+                and not any(signature(c)[:2]==signature(target)[:2] and c.city==target.city
+                            for c in cars[:end])):
+            raise VerifiedAbsent("已核对城市、车型和里程，完整列表中未找到目标车源")
         raise RuntimeError("当前范围未找到同配置、年份、城市和里程的车源，不能据此判断已下架")
     if not STAMP.fullmatch(target.timestamp):
         raise RuntimeError("原列表时间缺失，无法自动判断是否重新发布")
@@ -183,7 +202,7 @@ def remember(path,args,result):
     if result["status"] in ("matched","confirm"):
         return
     choices=result.get("choices") or [result]
-    with closing(sqlite3.connect(path)) as db, db:
+    with closing(connect(path)) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS phone_candidates(
             run TEXT, fingerprint TEXT, code TEXT, price REAL, checked_at TEXT,
             PRIMARY KEY(run,fingerprint,code))""")
@@ -219,12 +238,17 @@ def consume(args):
 
 @exclusive_phone
 def locate(args,path=DB):
+    started=time.time_ns()
     target,query,code,order=lookup(args,path,with_sort=True)
-    approved=consume(args)
     device=Device(adaptive=True)
+    request={**args,"serial":device.adb.command[-1]}
+    approved=consume(request)
+    device.history_path=path
+    device.read_source="locate"
     with device.reader(True,form=True):
         form=Form(device)
         form.city(target.city)
+        form.expected_city=target.city
         form.sort_by(order)
         if code and approved is None:
             current=parse_page(hierarchy(device.snapshot()))
@@ -237,12 +261,19 @@ def locate(args,path=DB):
                 device.filters=None
         verified,total=form.apply(query,mileage(target.km),{})
         form.sort_by(order)
-        if total==0:
-            raise RuntimeError("当前车型和里程没有结果，无法确认是否仍在售")
-        form.wait(lambda s:not any(COUNT.fullmatch(n.text) for n in s),
-                  "结果数量提示尚未消失，未点击车源",timeout=6)
-        time.sleep(.35)
-        result=walk(device,target,code,[target.city,order,*verified],total,approved=approved)
-    issue(args,result)
+        try:
+            if total==0:
+                raise VerifiedAbsent("平台明确显示当前城市、车型及里程范围有 0 条")
+            form.wait(lambda s:not any(COUNT.fullmatch(n.text) for n in s),
+                      "结果数量提示尚未消失，未点击车源",timeout=6)
+            time.sleep(.35)
+            result=walk(device,target,code,[target.city,order,*verified],total,approved=approved)
+        except VerifiedAbsent as exc:
+            device.check()
+            if approved is not None or not target.km or not STAMP.fullmatch(target.timestamp):
+                raise RuntimeError("候选有变化或原记录信息不足，未累计缺失") from None
+            note=locate_miss(path,args,started,str(exc))
+            return dict(status="absent",message=str(exc)+"。"+note)
+    issue(request,result)
     remember(path,args,result)
     return result

@@ -74,10 +74,20 @@ def device_id(output):
     return serial
 
 
+def connected(adb):
+    p=Probe.__new__(Probe)
+    p.command=[str(adb)]
+    rows=p.run("devices").decode(errors="replace").splitlines()
+    return [r.split()[0] for r in rows if "\t" in r and len(r.split())>=2 and
+            r.split()[1]=="device" and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",r.split()[0])]
+
+
 class Probe:
-    def __init__(self, adb):
+    def __init__(self, adb, serial=None):
         self.command = [adb]
-        self.command.extend(["-s", device_id(self.run("devices"))])
+        if serial is not None and serial not in connected(adb):
+            raise RuntimeError("指定手机离线或尚未授权，未改用其他手机")
+        self.command.extend(["-s", serial or device_id(self.run("devices"))])
 
     def run(self, *args):
         try:
@@ -116,7 +126,24 @@ class Probe:
         if self.focus() != window:
             raise RuntimeError("读取过程中窗口改变，已丢弃此次结果。")
         package = window.split()[-1].split("/")[0]
-        return analyze(raw, package)
+        result=analyze(raw, package)
+        if package=="com.jytche.app":
+            from gf_sightings import DEFAULT_DB
+            record_manual_detail(raw,DEFAULT_DB)
+        return result
+
+
+def record_manual_detail(raw,path):
+    """A single-screen probe has no preceding card to bind to the observed number."""
+    from gf_sightings import save
+    boxes,_,_=visible_nodes(raw,"com.jytche.app")
+    texts={t for _,t,_ in boxes}
+    if "车源详情" not in texts or not texts.isdisjoint({"品牌","筛选","搜索"}):
+        return
+    numbers=[m[1] for t in texts if (m:=re.fullmatch(r"车源编号:?([0-9]{5,12})",t))]
+    if len(numbers)==1:
+        from gf_identity import detail_times
+        save(path,numbers[0],None,"probe",detail_times(hierarchy(raw)))
 
 
 def hierarchy(raw):

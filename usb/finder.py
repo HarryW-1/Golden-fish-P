@@ -11,10 +11,15 @@ from urllib.parse import parse_qsl, urlsplit
 
 from gf_finder import search, LIMITS
 from gf_locate import locate
+from gf_device import phones
+from gf_jobs import Queue
 from gf_cloud import AIError, Clarify, MODES, ai_search, models
 
 
 ASSETS = {"/": ("finder.html", "text/html"),
+          "/collect": ("collector.html", "text/html"),
+          "/collector.js": ("collector.js", "text/javascript"),
+          "/collector.css": ("collector.css", "text/css"),
           "/finder.js": ("finder.js", "text/javascript"),
           "/finder.css": ("finder.css", "text/css")}
 ALLOWED = set(LIMITS) | {"q", "sort", "scope", "city", "series", "badge"}
@@ -45,10 +50,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         phone=self.path=="/api/locate"
-        if (not self.allowed() or self.headers.get("X-GF-Action") != ("locate" if phone else "search")
-                or (phone and not self.headers.get("Origin"))):
+        tasks=self.path=="/api/collect"
+        if (not self.allowed() or self.headers.get("X-GF-Action") != ("collect" if tasks else "locate" if phone else "search")
+                or ((tasks or phone) and not self.headers.get("Origin"))):
             return self.send({"error":"需要本机找车页面提交"},403)
-        if not phone and self.path != "/api/ai-search":
+        if not phone and not tasks and self.path != "/api/ai-search":
             return self.send({"error":"无此路径"},404)
         if self.headers.get_content_type()!="application/json":
             return self.send({"error":"只接受 JSON 请求"},415)
@@ -58,9 +64,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请求长度有误")
             self.connection.settimeout(10)
             args=json.loads(self.rfile.read(length))
+            if tasks:
+                return self.send(self.server.jobs.handle(args))
             if phone:
                 try:
-                    return self.send(locate(args))
+                    if not isinstance(args,dict):
+                        raise ValueError("缺少定位参数")
+                    serial=args.pop("serial",None)
+                    if serial is not None and (not isinstance(serial,str) or not serial):
+                        raise ValueError("设备参数无效")
+                    return self.send(locate(args,serial=serial))
                 except RuntimeError as exc:
                     return self.send({"error":str(exc)},409)
                 except (OSError,sqlite3.Error):
@@ -77,6 +90,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(result)
         except AIError as exc:
             self.send({"error":str(exc),"ai":getattr(exc,"stats",None)},422 if isinstance(exc,Clarify) else 502)
+        except RuntimeError as exc:
+            self.send({"error":str(exc)},409)
         except (ValueError,RecursionError) as exc:
             self.send({"error":str(exc)},400)
         except (BrokenPipeError,ConnectionResetError):
@@ -89,6 +104,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"error":"只接受本机同源请求"}, 403)
         try:
             url = urlsplit(self.path)
+            if url.path in ("/api/phones","/api/collect"):
+                try:
+                    return self.send({"phones":phones()} if url.path=="/api/phones" else {"jobs":self.server.jobs.rows()})
+                except RuntimeError as exc:
+                    return self.send({"error":str(exc)},409)
             if url.path == "/api/models":
                 return self.send(models())
             if url.path in ASSETS:
@@ -146,6 +166,8 @@ def main():
         webbrowser.open(f"http://127.0.0.1:{args.port}/")
         return
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        server.jobs=Queue()
+        server.jobs.start()
         url = f"http://127.0.0.1:{server.server_port}/"
         print("GF 本地找车", url, "\n请保留此窗口，按 Ctrl+C 关闭服务。", flush=True)
         if not args.no_open:
@@ -154,6 +176,8 @@ def main():
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+        finally:
+            server.jobs.shutdown()
 
 
 if __name__ == "__main__":
