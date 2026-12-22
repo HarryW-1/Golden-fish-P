@@ -1,0 +1,184 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;");
+const icon = id => '<svg class="pin" aria-hidden="true"><use href="#'+id+'"/></svg>';
+const fmt = n => n.toLocaleString('zh-CN',{maximumFractionDigits:4});
+const price = n => n==null ? '—' : fmt(n);
+const label = r => (r.family || r.title) + (r.badge ? ' '+r.badge+' TFSI' : r.variant && !r.family.includes(r.variant) ? ' '+r.variant : '');
+const subtitle = r => [r.model_year ? r.model_year+'款' : '',r.badge && /quattro/i.test(r.variant)?'Quattro':'',r.trim].filter(Boolean).join(' · ');
+const day = run => run.slice(0,4)+'-'+run.slice(4,6)+'-'+run.slice(6,8)+' '+run.slice(9,11)+':'+run.slice(11,13);
+const savedKey='gf.favorites.1';
+let saved = new Set();
+try { saved=new Set(JSON.parse(localStorage.getItem(savedKey)||'[]')); } catch {}
+let data, visible=[], current=new Map(), favorites=false, page=1, seq=0, applied;
+const size=25;
+function star(r){
+  return '<button class="star icon" data-star="'+esc(r.id)+'" aria-label="收藏 '+esc(r.city+' '+r.title)+'" aria-pressed="'+saved.has(r.id)+'">'+icon('heart')+'</button>';
+}
+function diff(r) {
+  if(r.saving==null) return '同组不足 3 条，暂不比价';
+  if(!r.saving) return '与同组中位价持平';
+  return '比同组中位价'+(r.saving>0?'低 ':'高 ')+fmt(Math.abs(r.saving))+' 万';
+}
+function facts(r){
+  return '<div class="facts"><span>'+r.year+' 年</span><span>'+fmt(r.km)+' 公里</span><span>'+icon('pin')+esc(r.city)+'</span></div>';
+}
+function card(r,i){
+  return '<article class="pick" data-id="'+esc(r.id)+'"><div class="cardtop"><span class="rank">'+['首选','推荐 02','推荐 03'][i]+'</span><button class="name" title="'+esc(r.title)+'">'+esc(label(r))+'</button>'+star(r)+'</div>'+
+    '<div class="subtitle">'+esc(subtitle(r))+'</div><div class="money">'+price(r.price)+'<small>万</small></div>'+facts(r)+
+    '<div class="reason">'+diff(r)+(r.caution?' <span class="warn">低价待核实</span>':'')+'</div></article>';
+}
+function row(r) {
+  const flag=r.review || (r.caution?'低价待核实':'');
+  return '<tr data-id="'+esc(r.id)+'"><td><button class="name">'+esc(label(r))+'</button><small>'+esc(subtitle(r))+(flag?' <span class="warn">'+esc(flag)+'</span>':'')+'</small></td>'+
+    '<td><b>'+price(r.price)+'</b></td><td>'+r.year+'</td><td>'+fmt(r.km)+'</td><td>'+esc(r.city)+'</td><td>'+esc(r.time.slice(0,16))+'</td><td>'+star(r)+'</td></tr>';
+}
+function chips(f){
+  const labels=[data.series_name,f.badge && f.badge+' TFSI',f.drive,f.city,f.electric && 'e-tron',
+    f.model_year && f.model_year+'款',f.year && f.year+'年',f.age && '采集车龄 ≤ '+f.age+' 年',
+    ...(f.terms||[]),applied.get('scope')==='history' && '全部历史'];
+  for (const [k,t,u] of [['min_price','≥ ',' 万'],['max_price','≤ ',' 万'],['max_km','≤ ',' 公里'],['min_year','≥ ',' 年'],['max_year','≤ ',' 年']]){
+    if(k in f) labels.push(t+fmt(f[k])+u);
+  }
+  return labels.filter(Boolean).map(s=>'<span>'+esc(s)+'</span>').join('') || '<span>全部车源</span>';
+}
+function paginate(to){
+  const last=Math.max(1,Math.ceil(visible.length/size));
+  page=Math.max(1,Math.min(to,last));
+  const start=(page-1)*size;
+  $('rows').innerHTML=visible.slice(start,start+size).map(row).join('');
+  $('range').textContent='第 '+(start+1)+'–'+Math.min(start+size,visible.length)+' 条';
+  $('page').textContent=page+' / '+last;
+  $('prev').disabled=page===1;
+  $('next').disabled=page===last;
+}
+function render(to=1){
+  visible=favorites?data.rows.filter(r=>saved.has(r.id)):data.rows;
+  current=new Map(visible.map(r=>[r.id,r]));
+  $('count').textContent=saved.size;
+  $('db').textContent='本地车源库 · '+fmt(data.inventory)+' 条';
+  $('db').parentElement.title='查看采集批次和时间';
+  $('tags').innerHTML=chips(data.filters);
+  const series=data.filters.series;
+  $('broaden').hidden=!series || data.series_counts[series]===data.total;
+  if(series) $('broaden').textContent='查看全部 '+data.series_name+' ('+data.series_counts[series]+') →';
+  $('highlights').hidden=favorites || !data.recommendations.length;
+  $('picks').innerHTML=favorites?'':data.recommendations.map(id=>current.get(id)).map(card).join('');
+  $('total').textContent=fmt(visible.length)+' 条';
+  $('listname').textContent=favorites?'我的收藏':'全部匹配';
+  $('summary').textContent=favorites?'仅显示历史库内可查的收藏':(data.total?'中位价 '+fmt(data.median)+' 万'+(data.review?' · '+data.review+' 条待复核':''):'');
+  $('empty').hidden=!!visible.length;
+  $('empty').textContent=!data.inventory?'暂无已采集到底的数据。请先运行 search-usb.bat。':favorites?'这里还没有可显示的收藏。点击车源右侧的心形图标即可收藏。':'没有匹配的本地车源。可清空条件，或先采集更大范围的列表。';
+  $('pages').hidden=$('download').disabled=!visible.length;
+  $('results').hidden=false;
+  paginate(to);
+}
+function request(){
+  const p=favorites?new URLSearchParams({scope:'history'}):new URLSearchParams(new FormData($('filters')));
+  if(!favorites) p.set('q',$('q').value);
+  for(const k of [...p.keys()]) if(!p.get(k)) p.delete(k);
+  return p;
+}
+async function run(p=request()){
+  const ticket=++seq;
+  p.set('sort',$('sort').value);
+  $('message').textContent='正在读取本地车源…';
+  $('results').hidden=true;
+  $('tags').textContent='';
+  $('broaden').hidden=true;
+  try {
+    const res=await fetch('/api/search?'+p);
+    const d=await res.json();
+    if(ticket!==seq) return;
+    if(!res.ok) throw Error(d.error);
+    data=d;
+    applied=p;
+    const old=$('city').value;
+    $('city').replaceChildren(new Option('不限',''),...d.cities.map(c=>new Option(c,c)));
+    $('city').value=old;
+    $('message').textContent='';
+    render();
+  } catch(e){
+    if(ticket===seq) $('message').textContent=e instanceof TypeError?'本地服务未连接，请双击 find-usb.bat 后刷新。':e.message;
+  }
+}
+function show(html){
+  $('detail').innerHTML=html;
+  $('popup').showModal();
+}
+function details(r){
+  const source=data.runs.find(s=>s.run===r.run);
+  const items=[['列表年份',r.year+' 年'],['里程',fmt(r.km)+' 公里'],['城市',r.city],['列表时间',r.time],['同组比较',diff(r)+'（'+r.peers+' 条可比）'],['来源',day(r.run)+' · CSV 第 '+r.row+' 条'],['采集条件',source.filters],['批次目录',r.run]];
+  show('<h2>'+esc(r.title)+'</h2><div class="money">'+price(r.price)+'<small>万</small></div>'+
+    (r.review||r.caution?'<p class="warn">'+esc(r.review||r.caution)+'</p>':'')+
+    '<dl>'+items.map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl>'+
+    '<p>按列表标价、里程和年款做乐观比较。车况、手续和在售状态尚未核实。</p>');
+}
+$('why').onclick=()=>show('<h2>如何选出推荐车源</h2><p>在本次匹配结果中，按车系和动力标号分组。没有标号时按车型分组。不同年款和选装可能在同一组。</p><p>标价越低占 60%，里程越少占 25%，年款越新占 15%。各项按组内排名计算，同值取平均名次，再从各组综合排序取前三条。</p><p>待复核记录保留在清单中，不参与推荐或同组比价。同组少于 3 条不显示价差。低于同组中位价超过 20% 时提醒核实。清单顶部中位价包含全部匹配记录。</p><p>乐观估计假设车况相同，仅供确定看车顺序，不判断实际价值或成交价。</p>');
+$('sources').onclick=()=>{if(data) show('<h2>本地采集批次</h2><p>仅使用已滚动到底的批次。默认每组条件取最新一次，跨批次按采集指纹去重。记录可能已下架或重复发布。</p>'+data.runs.map(s=>'<p><b>'+esc(day(s.run))+'</b> '+(s.warning?'需核对批次':'')+'<br>'+esc(s.filters)+'</p>').join(''))};
+$('close').onclick=()=>$('popup').close();
+$('popup').onclick=e=>{if(e.target===$('popup')) $('popup').close()};
+$('results').onclick=e=>{
+  const el=e.target.closest('[data-id]');
+  if(!el)return;
+  const id=el.dataset.id;
+  if(!e.target.closest('[data-star]'))return details(current.get(id));
+  const next=new Set(saved);
+  if(next.has(id))next.delete(id);else next.add(id);
+  try {localStorage.setItem(savedKey,JSON.stringify([...next]));saved=next;render(page);}
+  catch {show('<h2>无法保存收藏</h2><p>请允许浏览器使用本地存储。</p>')}
+};
+function view(mode) {
+  favorites=mode;
+  $('hero').hidden=$('tools').hidden=mode;
+  $('home').classList.toggle('on',!mode);
+  $('saved').classList.toggle('on',mode);
+  collapse();
+  run();
+}
+function collapse(){
+  $('filters').hidden=true;
+  $('adjust').setAttribute('aria-expanded','false');
+}
+function example(q,keepScope=false){
+  const scope=$('filters').elements.scope;
+  const before=scope.value;
+  $('filters').reset();
+  if(keepScope)scope.value=before;
+  $('q').value=q;
+  $('sort').value='rank';
+  collapse();
+  run();
+}
+$('home').onclick=()=>view(false);
+$('saved').onclick=()=>view(true);
+$('ask').onsubmit=e=>{e.preventDefault();if($('filters').reportValidity())run()};
+$('filters').onsubmit=e=>{e.preventDefault();collapse();run()};
+$('sort').onchange=()=>run(new URLSearchParams(applied));
+$('refresh').onclick=()=>run();
+$('adjust').onclick=()=>{
+  $('filters').hidden=!$('filters').hidden;
+  $('adjust').setAttribute('aria-expanded',String(!$('filters').hidden));
+};
+$('reset').onclick=()=>example('');
+$('broaden').onclick=()=>example(data.series_name,true);
+document.querySelectorAll('.examples button').forEach(b=>b.onclick=()=>example(b.textContent));
+for(const [id,step] of [['prev',-1],['next',1]]) $(id).onclick=()=>{
+  paginate(page+step);
+  document.querySelector('.listhead').scrollIntoView();
+};
+$('download').onclick=()=>{
+  const fields=['run','row','title','price','year','km','city','time','family','model_year','variant','trim','engine','tags','review','caution','median','saving'];
+  const cell=v=>{
+    let s=String(v??'');
+    if(typeof v==='string' && /^[\s]*[=+\-@]/.test(s)) s="'"+s;
+    return '"'+s.replaceAll('"','""')+'"';
+  };
+  const csv=['批次,原序号,车辆配置名,价格(万元),年份,里程(公里),城市,列表时间,车系,年款,车型,配置版本,动力,标签,复核提示,价差提示,同组中位价(万元),低于同组中位价(万元)',...visible.map(r=>fields.map(k=>cell(r[k])).join(','))];
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['\ufeff'+csv.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  a.download='GF_'+(favorites?'收藏':'匹配')+'_'+visible.length+'条.csv';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+run();

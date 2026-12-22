@@ -6,6 +6,8 @@
 
 将仓库中的 `usb/` 整个目录取出，使用独立目录运行。从便携版复制 `runtime/`，并在该目录准备 `platform-tools/adb.exe`。使用系统 Python 3.12+ 时也可直接运行 `python -X utf8 auto_search.py`。双击 `search-usb.bat` 自动搜索或 `collect-usb.bat` 手动筛选后采集。记录保存在本地 `output/runs/`。下方旧版便携包和更新器保持独立。
 
+**本地找车与推荐**　运行 `usb/find-usb.bat`，可直接输入“我要55的A6”，查看完整匹配、同组价差和推荐，再按预算或里程筛选。只查询已采集的本机数据库，按车况相同做乐观比较。[网页与接口说明](usb/GF找车说明.md) · [回到加接口前的采集版](https://github.com/HarryW-1/Golden-fish-P/tree/b2bdd8ca25b29f18091acf37da9fd70dd6f90e6d/usb)
+
 ## Windows 便携版下载与一键更新
 
 [下载最新版 Windows 64 位完整包](https://raw.githubusercontent.com/HarryW-1/Golden-fish-P/main/downloads/Golden-Fish-USB-Windows.zip) · [给旧版补装更新器](https://raw.githubusercontent.com/HarryW-1/Golden-fish-P/main/downloads/Golden-Fish-Updater.zip) · [历史版本](https://github.com/HarryW-1/Golden-fish-P/releases)

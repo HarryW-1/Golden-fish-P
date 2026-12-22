@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>金鱼车源 · 找车</title>
+<link rel="stylesheet" href="/finder.css">
+<script src="/finder.js" defer></script>
+</head>
+<body>
+<svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></symbol>
+<symbol id="heart" viewBox="0 0 24 24"><path d="M12 21 3 12C-2 5 7 0 12 6 17 0 26 5 21 12Z"/></symbol>
+<symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+<symbol id="pin" viewBox="0 0 24 24"><path d="M12 22S4 14 4 9a8 8 0 1 1 16 0c0 5-8 13-8 13Z"/><circle cx="12" cy="9" r="2.5"/></symbol>
+<symbol id="reload" viewBox="0 0 24 24"><path d="M21 10a9 9 0 1 0-2 8M21 4v6h-6"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></symbol>
+</svg>
+<header><div class="wrap bar">
+<div class="logo"><svg width="43" height="33" viewBox="0 0 54 40" aria-hidden="true"><path d="M0 2 17 14 31 4 53 19 34 34 17 26 0 38 7 20Z" fill="#f47833"/><path d="m0 2 17 12 17 20L7 20Z" fill="#e65424"/><path d="m17 14 14-10 22 15Z" fill="#ffab56"/><circle cx="41" cy="18" r="2.5" fill="#153731"/></svg>金鱼车源</div>
+<nav><button id="home" class="on">找车</button><button id="saved">收藏 <span id="count">0</span></button></nav>
+<button class="status" id="sources"><i></i><span id="db">本地车源库</span></button>
+<button class="icon" id="refresh" title="重新读取本地车源" aria-label="刷新"><svg><use href="#reload"/></svg></button>
+</div></header>
+<main class="wrap">
+<section class="hero" id="hero">
+<svg viewBox="0 0 570 240" class="car" aria-hidden="true">
+<defs>
+<linearGradient id="paint" x2=".17" y2="1"><stop stop-color="#b7d4c8"/><stop offset=".43" stop-color="#608c80"/><stop offset=".49" stop-color="#b7d3bf"/><stop offset=".52" stop-color="#50867c"/><stop offset=".82" stop-color="#204f48"/><stop offset="1" stop-color="#123b36"/></linearGradient>
+<linearGradient id="glass" x2="1" y2=".1"><stop stop-color="#0c2d2b"/><stop offset=".6" stop-color="#214842"/><stop offset="1" stop-color="#0c2826"/></linearGradient>
+<pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M0 32V0H32" fill="none" stroke="#97c8b6" stroke-opacity=".14"/></pattern>
+<g id="rim">
+<circle r="42" fill="#0c2222" stroke="#6d9286"/><circle r="33" fill="#122e2d" stroke="#aac5b7" stroke-width="2"/><circle r="28" fill="#203e39" stroke="#7c9c90"/><circle r="23" fill="none" stroke="#47605b" stroke-width="6"/>
+<path d="M20-12q7 11 0 24" stroke="#f88b46" stroke-width="5" fill="none"/>
+<path id="spoke" d="M-4-6-10-30-6-31 1-14 10-30 12-28 4-6Z" fill="#b9cfc2"/>
+<use href="#spoke" transform="rotate(72)"/><use href="#spoke" transform="rotate(144)"/><use href="#spoke" transform="rotate(216)"/><use href="#spoke" transform="rotate(288)"/>
+<circle r="9" fill="#12332f" stroke="#abc7b7" stroke-width="2"/><circle r="4" fill="#668d80"/>
+</g></defs>
+<path fill="url(#grid)" d="M0 0h570v240H0z"/>
+<circle cx="387" cy="124" r="103" fill="#ff9146"/>
+<g stroke="#d5e1cb" stroke-opacity=".55" fill="none"><path d="M24 208h537M77 215h207m179 0h50M120 26h361M120 21v10m361-10v10M56 103H5m164-6H47M425 83h140"/><path stroke-dasharray="3 6" d="M120 31V219M481 31V219M9 168h550"/></g>
+<g transform="translate(5,4)">
+<ellipse cx="289" cy="196" rx="249" ry="10" fill="#0c2725"/>
+<path d="M35 177 39 143Q44 132 59 126 92 112 164 101L243 63Q266 53 318 53L365 56Q393 59 473 99L521 104 527 109 524 126 535 144 531 174 490 185H81Z" fill="url(#paint)" stroke="#b3d0be" stroke-width="1.6"/>
+<path d="M169 102 245 65Q269 55 320 56L363 59Q390 62 459 99L419 100 210 106Z" fill="url(#glass)" stroke="#dce6d1" stroke-width="1.6"/>
+<path d="m183 101 67-32-41 32m105-43-7 44h16l-3-44m50 4 25 37 11 1-31-37" fill="#0c2a28"/>
+<path d="m40 142 99-17 306-11 79-5-40 9-308 12-59-2-61 22Z" fill="#deebd8" opacity=".58"/>
+<path d="M47 158 138 148 391 133 187 165 52 175M171 172 400 157 382 172Z" fill="#19463f" opacity=".64"/>
+<path d="M198 107Q183 130 190 173L373 171Q413 131 403 103M311 105 304 172M274 116h20m81-3h19" stroke="#143934" stroke-width="1.6" fill="none"/>
+<path d="M189 103Q190 88 210 92L211 100 200 106Z" fill="#548579" stroke="#d6e5d0"/>
+<path d="m42 141 44-9-13 12-29 3" fill="#fff3c8"/><path d="m526 113-43 4 15 7 27-1" fill="#ff7136"/>
+<path d="m41 155 23-1-10 16-17 1m0 5 40-1 105 5h192l144-17 12 7-20 11-319 5-154-4Z" fill="#0c2a27"/>
+<path d="M74 181C61 109 173 103 165 182M390 184C381 102 490 103 483 183" stroke="#9dbfb1" stroke-width="2" fill="#0b2221"/>
+<use href="#rim" x="120" y="163"/><use href="#rim" x="437" y="163"/>
+</g></svg>
+<div class="intro"><h1>今天想找什么车？</h1>
+<form id="ask"><div class="query"><svg><use href="#search"/></svg><input type="search" id="q" maxlength="120" aria-label="找车需求" placeholder="输入车型、版本或预算" value="我要 55 的 A6"><button class="primary">找车</button></div></form>
+<div class="examples">试试<button>全部 A6L</button><button>30 万内的 45 四驱 A6</button><button>奔驰 C260L</button><button>宝马 5系</button></div>
+</div></section>
+<div id="tools" class="toolbar"><div id="tags"></div>
+<button id="broaden" class="link" hidden></button>
+<button id="adjust" aria-expanded="false"><svg><use href="#sliders"/></svg>更多筛选</button><button id="reset">清空</button></div>
+<form id="filters" hidden class="box">
+<label>最低价 · 万元<input type="number" name="min_price" min="0" step="0.01" placeholder="不限"></label>
+<label>最高价 · 万元<input type="number" name="max_price" min="0" step="0.01" placeholder="不限"></label>
+<label>里程上限 · 公里<input type="number" name="max_km" min="0" placeholder="不限"></label>
+<label>最早年份<input type="number" name="min_year" min="1900" max="2100" placeholder="不限"></label>
+<label>最晚年份<input type="number" name="max_year" min="1900" max="2100" placeholder="不限"></label>
+<label>城市<select name="city" id="city"><option value="">不限</option></select></label>
+<label>数据范围<select name="scope"><option value="latest">各条件最新批次</option><option value="history">全部历史批次</option></select></label>
+<button class="primary">应用筛选</button></form>
+<div id="message" role="status"></div>
+<section id="results" hidden>
+<div id="highlights">
+<div class="line"><h2>优先推荐</h2><button class="muted" id="why"><svg><use href="#info"/></svg>乐观估计 · 不考虑车况</button></div>
+<div id="picks"></div>
+</div>
+<div class="line listhead"><h2 id="listname">全部匹配</h2><span id="total"></span><span id="summary"></span>
+<div class="actions"><select id="sort" aria-label="排序方式"><option value="rank">综合推荐</option><option value="price">价格最低</option><option value="km">里程最少</option><option value="year">年份最新</option><option value="time">最近发布</option></select><button id="download"><svg><use href="#down"/></svg>导出 CSV</button></div></div>
+<div class="box results"><div class="scroll"><table><thead><tr><th>车辆配置</th><th>标价 / 万元</th><th>年份</th><th>里程 / 公里</th><th>城市</th><th>列表时间</th><th>收藏</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div id="empty" hidden></div>
+<div class="foot" id="pages"><span id="range"></span><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div></div>
+</section>
+<footer>仅查询本机已采集的车源 · 价格为列表标价，在售状态和车况待核实</footer>
+</main>
+<dialog id="popup"><button id="close" class="icon" aria-label="关闭">×</button><div id="detail"></div></dialog>
+</body></html>

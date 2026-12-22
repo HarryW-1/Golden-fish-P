@@ -1,0 +1,228 @@
+"""Read-only search over GF snapshots. No phone, network or model required."""
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
+from contextlib import closing
+from decimal import Decimal
+import json
+from pathlib import Path
+import re
+import sqlite3
+from statistics import median
+import unicodedata
+
+from gf_output import columns
+
+
+DB = Path(__file__).resolve().parent / "output/runs/history.sqlite3"
+SERIES = {"a6": "奥迪 A6L", "c": "奔驰 C级", "5": "宝马 5系"}
+SERIES_RE = {
+    "a6": r"(?:奥迪\s*)?a6l?(?![a-z])",
+    "c": r"(?:奔驰\s*)?c\s*级",
+    "5": r"(?:宝马\s*)?5\s*系",
+}
+SORTS = ("rank", "price", "km", "year", "time")
+LIMITS = {"min_price": "最低价", "max_price": "最高价", "max_km": "最大公里数",
+          "min_year": "最早年份", "max_year": "最晚年份"}
+
+
+def compact(value):
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", value).lower())
+
+
+def describe(record, run, pos, fingerprint, filters):
+    family, model_year, variant, trim, engine = columns(record["title"])
+    title = unicodedata.normalize("NFKC", record["title"]).lower()
+    series = next((k for k, p in SERIES_RE.items() if re.search(p, title)), "")
+    # Only title tokens qualify. The number in a price, year or mileage is never a badge.
+    badge = re.search(r"(?<![\d.])(\d{2})\s*tfsi\b", record["title"], re.I)
+    badge = badge[1] if badge and series == "a6" else ""
+    age = re.search(r"(?:^|\s)(?:0-)?(\d+)年(?:以下|以内|内)?(?:\s|$)", filters)
+    return dict(id=fingerprint, run=run, row=pos, title=record["title"],
+                year=record["year"], model_year=int(model_year or 0), km=record["km"],
+                price=record["price"], city=record["city"], time=record.get("timestamp", ""),
+                review=record.get("review", ""), tags=record.get("tags", ""),
+                family=family, variant=variant, trim=trim, engine=engine, series=series,
+                badge=badge, max_age=int(age[1]) if age else None)
+
+
+def inventory(path=DB, scope="latest"):
+    """Union of the newest completed run for each filter, or all completed runs."""
+    if scope not in ("latest", "history"):
+        raise ValueError("批次范围应为 latest 或 history")
+    path = Path(path)
+    if not path.is_file():
+        return [], []
+    selected, rows, seen = [], [], set()
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        runs = db.execute("SELECT run,filters,status FROM runs WHERE status LIKE '已到底%' ORDER BY run DESC")
+        for run, filters, status in runs:
+            if scope == "latest" and filters in seen:
+                continue
+            seen.add(filters)
+            warning = "数量不一致" in status or bool(re.search(r"未解析片段 [1-9]|范围外数据", status))
+            selected.append(dict(run=run, filters=filters, warning=warning))
+            for pos, key, payload in db.execute(
+                    "SELECT position,fingerprint,payload FROM observations WHERE run=? ORDER BY position", (run,)):
+                rows.append(describe(json.loads(payload), run, pos, key, filters))
+    return rows, selected
+
+
+def number(name, value):
+    if not re.fullmatch(r"\d{1,7}(?:\.\d{1,4})?", str(value)):
+        raise ValueError(f"{LIMITS[name]}格式不正确")
+    n = Decimal(str(value))
+    if name.endswith("year") and not (1900 <= n <= 2100):
+        raise ValueError("年份请写四位数")
+    if not name.endswith("price") and n != int(n):
+        raise ValueError(f"{LIMITS[name]}需要整数")
+    return float(n) if name.endswith("price") else int(n)
+
+
+def parse(q, cities, params):
+    if len(q) > 120:
+        raise ValueError("请将需求缩短到 120 字以内")
+    text = unicodedata.normalize("NFKC", q).lower().strip()
+    text = re.sub(r"[,，、。!！?？]", " ", text)
+    if re.search(r"不要|排除|除了|不含|或者|以上|至少|起步|大于|左右|附近|[<>]", text):
+        raise ValueError("暂不支持排除、近似或多选条件。请用下方筛选栏设置范围。")
+    filters, terms = {}, []
+
+    def put(key, val):
+        if key in filters and filters[key] != val:
+            raise ValueError("条件有冲突，请只保留一个取值")
+        filters[key] = val
+        return " "
+
+    def limit(key, val):
+        val = number(key, val)
+        if key in filters:
+            val = (min if key.startswith("max") else max)(filters[key], val)
+        filters[key] = val
+        return " "
+
+    for k, pattern in SERIES_RE.items():
+        text = re.sub(pattern, lambda _: put("series", k), text)
+    # Remove unit-bearing amounts before interpreting standalone Audi badges.
+    n = r"(\d+(?:\.\d+)?)"
+    suffix = r"(?:以内|以下|之内|内)?"
+    text = re.sub(r"(?<![\d.])"+n+r"\s*(万)?\s*(?:公里|千米|km)"+suffix,
+                  lambda m: limit("max_km", format(Decimal(m[1])*(10000 if m[2] else 1), "f")), text)
+    text = re.sub(n+r"\s*万?\s*(?:到|至|[-~])\s*"+n+r"\s*万(?:元)?"+suffix,
+                  lambda m: limit("min_price", m[1])+limit("max_price", m[2]), text)
+    text = re.sub(n+r"\s*(?:万(?:元)?|w)"+suffix,
+                  lambda m: limit("max_price", m[1]), text)
+    text = re.sub(r"预算\s*"+n+suffix, lambda m: limit("max_price", m[1]), text)
+    text = re.sub(r"(20\d{2})款", lambda m: put("model_year", int(m[1])), text)
+    text = re.sub(r"(20\d{2})年", lambda m: put("year", int(m[1])), text)
+    ages = {"一":1, "两":2, "二":2, "三":3, "四":4, "五":5}
+    text = re.sub(r"(?:车龄)?([一两二三四五]|\d{1,2})年(?:车龄)?(?:以内|以下|内)",
+                  lambda m: put("age", ages[m[1]] if m[1] in ages else int(m[1])), text)
+    if filters.get("series") == "a6":
+        text = re.sub(r"(?<![\d.])(40|45|50|55)(?:\s*tfsi)?(?![\d.])",
+                      lambda m: put("badge", m[1]), text)
+    text = re.sub(r"四驱|quattro|xdrive|4matic", lambda m: put("drive", m[0]), text)
+    text = re.sub(r"纯电|e[\s-]?tron", lambda _: put("electric", True), text)
+    for city in sorted(cities, key=len, reverse=True):
+        if city and city in text:
+            text = text.replace(city, put("city", city))
+    text = re.sub(r"不超过|不高于|帮我|给我|我要|我想|想要|想买|推荐|找找|找|看看|看下|来一台|一辆|一台|"
+                  r"全部|所有|车源|预算|价格|里程|公里数|以内|以下|的", " ", text)
+    text = re.sub(r"([c])\s+(\d{3})\s*l?", r"\1\2", text)
+    terms = text.split()
+    if terms:
+        filters["terms"] = terms
+    for key, value in params.items():
+        if value is None or value == "":
+            continue
+        if key in LIMITS:
+            limit(key, value)
+        elif key == "city":
+            put("city", str(value))
+        elif key == "series" and value in SERIES:
+            put("series", value)
+        elif key == "badge" and str(value) in ("40","45","50","55"):
+            put("series", "a6")
+            put("badge", str(value))
+        else:
+            raise ValueError("存在不支持的筛选参数")
+    for kind in ("year", "price"):
+        if filters.get("min_"+kind, 0) > filters.get("max_"+kind, float("inf")):
+            raise ValueError("筛选下限大于上限")
+    return filters
+
+
+def matches(row, f):
+    for key in ("series", "badge", "city", "year", "model_year"):
+        if key in f and row[key] != f[key]:
+            return False
+    for key in LIMITS:
+        if key in f:
+            bound, field = key.split("_")
+            if bound == "max" and row[field] > f[key] or bound == "min" and row[field] < f[key]:
+                return False
+    if "age" in f and (row["max_age"] is None or row["max_age"] > f["age"]):
+        return False
+    title = compact(row["title"])
+    if f.get("electric") and "etron" not in title.replace("-", ""):
+        return False
+    if "drive" in f:
+        drives = ("quattro","xdrive","4matic","四驱") if f["drive"] == "四驱" else (f["drive"],)
+        if not any(t in title for t in drives):
+            return False
+    return all(word in title for word in f.get("terms", []))
+
+
+def peer_key(r):
+    # Avoid comparing e-tron, unbadged engines and different badges as one pool.
+    return r["family"], r["badge"] or r["variant"] or r["engine"] or r["title"]
+
+
+def rank(rows):
+    """Midrank percentiles within each model, lower is better. Keep flagged rows visible."""
+    groups = defaultdict(list)
+    for r in rows:
+        groups[peer_key(r)].append(r)
+    for pool in groups.values():
+        good = [r for r in pool if not r["review"]]
+        fields = [("price", .60), ("km", .25), ("model_year", -.15)]
+        metrics = {k:sorted(r[k] for r in good) for k, _ in fields}
+        mid = median(metrics["price"]) if len(good) >= 3 else None
+        for r in pool:
+            cost = 0
+            for k, weight in fields:
+                ordered = metrics[k]
+                pct = (bisect_left(ordered,r[k])+bisect_right(ordered,r[k]))/(2*max(1,len(good)))
+                cost += abs(weight)*(pct if weight>0 else 1-pct)
+            delta = round(mid-r["price"], 4) if mid is not None else None
+            r.update(peers=len(good), median=mid, saving=delta,
+                     caution="标价低于同组中位价 20% 以上，请核实" if mid and r["price"] < mid*.8 else "",
+                     score=round(100*(1-cost), 3) if not r["review"] else None)
+    rows.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0), r["price"], r["km"], r["id"]))
+    return [r for r in rows if r["score"] is not None][:3]
+
+
+def search(q="", *, path=DB, scope="latest", sort="rank", **params):
+    if sort not in SORTS:
+        raise ValueError("未知排序方式")
+    data, runs = inventory(path, scope)
+    cities = sorted({r["city"] for r in data if r["city"]})
+    filters = parse(q, cities, params)
+    unique = {}
+    found = {}
+    for r in data:
+        unique.setdefault(r["id"], r)
+        if matches(r, filters):
+            found.setdefault(r["id"], r)
+    rows = list(found.values())
+    picks = rank(rows)
+    if sort != "rank":
+        rows.sort(key=lambda r:r[sort], reverse=sort in ("year","time"))
+    family = filters.get("series")
+    counts = {s:sum(r["series"]==s for r in unique.values()) for s in SERIES}
+    prices = [r["price"] for r in rows]
+    return dict(filters=filters, total=len(rows), inventory=len(unique), runs=runs,
+                series_counts=counts, series_name=SERIES.get(family), cities=cities,
+                review=sum(bool(r["review"]) for r in rows),
+                median=median(prices) if prices else None,
+                recommendations=[r["id"] for r in picks], rows=rows)
