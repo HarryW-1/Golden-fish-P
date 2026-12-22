@@ -21,3 +21,15 @@ output/
 
 !downloads/Golden-Fish-Updater.zip
 /.fish-stage-*/
+
+# Local settings, credentials and vehicle data
+.env
+.env.*
+*.dpapi
+*.pem
+*.key
+*.sqlite3*
+*.db
+usb/runtime/
+usb/report.html
+usb/.secrets/

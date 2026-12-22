@@ -5,16 +5,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import sqlite3
+import threading
 import webbrowser
 from urllib.parse import parse_qsl, urlsplit
 
 from gf_finder import search, LIMITS
+from gf_cloud import AIError, LABELS, ai_search, models
 
 
 ASSETS = {"/": ("finder.html", "text/html"),
           "/finder.js": ("finder.js", "text/javascript"),
           "/finder.css": ("finder.css", "text/css")}
 ALLOWED = set(LIMITS) | {"q", "sort", "scope", "city", "series", "badge"}
+AI_LOCK = threading.Lock()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -34,13 +37,50 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(value)
 
-    def do_GET(self):
+    def allowed(self):
         host = f"127.0.0.1:{self.server.server_port}"
-        if (self.headers.get("Host") != host or self.headers.get("Sec-Fetch-Site") == "cross-site"
-                or self.headers.get("Origin", "http://"+host) != "http://"+host):
+        return (self.headers.get("Host") == host and self.headers.get("Sec-Fetch-Site") != "cross-site"
+                and self.headers.get("Origin", "http://"+host) == "http://"+host)
+
+    def do_POST(self):
+        if not self.allowed() or self.headers.get("X-GF-Action") != "search":
+            return self.send({"error":"需要本机找车页面提交"},403)
+        if self.path != "/api/ai-search":
+            return self.send({"error":"无此路径"},404)
+        if self.headers.get_content_type()!="application/json":
+            return self.send({"error":"只接受 JSON 请求"},415)
+        try:
+            length=int(self.headers.get("Content-Length","0"))
+            if not 0<length<=4096:
+                raise ValueError("请求长度有误")
+            self.connection.settimeout(10)
+            args=json.loads(self.rfile.read(length))
+            if (not isinstance(args,dict) or not {"model","q"}<=args.keys()<=ALLOWED|{"model"}
+                    or any(not isinstance(v,(str,int,float)) or isinstance(v,bool) for v in args.values())):
+                raise ValueError("请检查找车参数")
+            if not AI_LOCK.acquire(blocking=False):
+                return self.send({"error":"已有 AI 请求正在进行，请稍后再试"},409)
+            try:
+                result=ai_search(**args)
+            finally:
+                AI_LOCK.release()
+            self.send(result)
+        except AIError as exc:
+            self.send({"error":str(exc)},502)
+        except (ValueError,RecursionError) as exc:
+            self.send({"error":str(exc)},400)
+        except (BrokenPipeError,ConnectionResetError):
+            pass
+        except (OSError,sqlite3.Error,KeyError,TypeError):
+            self.send({"error":"读取车源或配置失败，请检查本机数据库与密钥设置"},500)
+
+    def do_GET(self):
+        if not self.allowed():
             return self.send({"error":"只接受本机同源请求"}, 403)
         try:
             url = urlsplit(self.path)
+            if url.path == "/api/models":
+                return self.send(models())
             if url.path in ASSETS:
                 name, mime = ASSETS[url.path]
                 return self.send(Path(__file__).with_name(name).read_bytes(), mime=mime)
@@ -63,6 +103,10 @@ def same_app(port):
     """Reopen this app on a second double-click. Do not open an unrelated service."""
     client = HTTPConnection("127.0.0.1", port, timeout=1)
     try:
+        client.request("GET", "/api/models")
+        if client.getresponse().status != 200:
+            return False
+        client.close()
         client.request("GET", "/")
         page = client.getresponse()
         expected = Path(__file__).with_name("finder.html").read_bytes()
@@ -78,10 +122,14 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-open", action="store_true")
     parser.add_argument("--query", help="输出 JSON 后退出")
+    parser.add_argument("--model", choices=tuple(LABELS), help="配合 --query 使用，发起真实模型请求")
     args = parser.parse_args()
     if args.query is not None:
-        print(json.dumps(search(args.query), ensure_ascii=False))
+        result = ai_search(args.model,args.query) if args.model else search(args.query)
+        print(json.dumps(result, ensure_ascii=False))
         return
+    if args.model:
+        parser.error("--model 需要同时提供 --query")
     if not 0 <= args.port <= 65535:
         parser.error("端口超出范围")
     if not args.no_open and args.port and same_app(args.port):
@@ -101,5 +149,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, sqlite3.Error) as exc:
+    except (OSError, ValueError, sqlite3.Error, AIError) as exc:
         raise SystemExit(f"无法启动或查询。请检查端口和数据库。{exc}")

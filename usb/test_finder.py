@@ -93,7 +93,7 @@ class FinderTests(unittest.TestCase):
                 self.find(**params)
 
     def test_http(self):
-        with patch.object(finder,"search",self.find), finder.ThreadingHTTPServer(
+        with patch.object(finder,"search",self.find), patch.object(finder,"models",return_value=[]), finder.ThreadingHTTPServer(
                 ("127.0.0.1",0),finder.Handler) as server:
             thread = threading.Thread(target=server.serve_forever,daemon=True)
             thread.start()

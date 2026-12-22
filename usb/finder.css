@@ -36,6 +36,16 @@ h1{font-size:clamp(24px,2.4vw,32px);line-height:1.4;color:white;letter-spacing:.
 .examples{font-size:12px;color:#b3cfc5;gap:7px;flex-wrap:wrap;margin-top:15px}
 .examples button{background:#ffffff0d;color:#e1efeb;border:1px solid #ffffff24;font-size:12px;padding:3px 10px;font-weight:400;border-radius:16px}
 .examples button:hover{background:#ffffff26}
+.modelbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px;color:#d9efe4;font-size:13px}
+.modelbar label{color:inherit}
+.modelbar select{background:#edf8f2;color:#134438;padding:5px 9px;font-weight:600}
+.modelbar button{color:#fce3c8;text-decoration:underline;text-underline-offset:3px;font-size:12px;padding:4px}
+.modelbar button:hover{color:#153b35}
+#notice{font-size:12px;color:#ffe1b5;margin-top:8px}
+#receipt:not([hidden]){padding:10px 14px;margin:12px 0;border-radius:9px;background:#e7f1ec;color:#1d6250;font-size:13px}
+.explain{line-height:1.7;font-size:13px;color:#314e45;padding-top:8px}
+#submit{white-space:nowrap}
+@media(max-width:580px){.modelbar{gap:5px}.modelbar label{display:none}.modelbar select{padding:4px}#submit{padding:8px 10px}}
 .toolbar{padding:15px 0;gap:10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 #tags{gap:8px;flex-wrap:wrap}
 #tags span{background:#deeee6;color:#20624f;padding:5px 11px;font-size:13px;font-weight:600;border-radius:7px}

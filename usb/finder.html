@@ -55,7 +55,11 @@
 <use href="#rim" x="120" y="163"/><use href="#rim" x="437" y="163"/>
 </g></svg>
 <div class="intro"><h1>今天想找什么车？</h1>
-<form id="ask"><div class="query"><svg><use href="#search"/></svg><input type="search" id="q" maxlength="120" aria-label="找车需求" placeholder="输入车型、版本或预算" value="我要 55 的 A6"><button class="primary">找车</button></div></form>
+<form id="ask"><div class="query"><svg><use href="#search"/></svg><input type="search" id="q" maxlength="120" aria-label="找车需求" placeholder="输入车型、版本或预算" value="我要 55 的 A6"><button id="submit" class="primary">找车</button></div></form>
+<div class="modelbar"><label for="model">找车模式</label><select id="model" aria-label="选择找车模型">
+<option value="">本地规则</option><option value="luna">GPT-6 Luna</option><option value="terra">GPT-6.1 Terra</option><option value="sol">GPT-6.2 Sol</option><option value="deepseek">DeepSeek V4.1 Flash · 思考</option></select>
+<span id="ready">离线 · 免费</span><button id="keys">密钥设置</button></div>
+<div id="notice" hidden>点击 AI 找车会将需求及最多 3 条候选摘要发给所选服务，按 API 用量计费。请勿输入联系方式。</div>
 <div class="examples">试试<button>全部 A6L</button><button>30 万内的 45 四驱 A6</button><button>奔驰 C260L</button><button>宝马 5系</button></div>
 </div></section>
 <div id="tools" class="toolbar"><div id="tags"></div>
@@ -71,6 +75,7 @@
 <label>数据范围<select name="scope"><option value="latest">各条件最新批次</option><option value="history">全部历史批次</option></select></label>
 <button class="primary">应用筛选</button></form>
 <div id="message" role="status"></div>
+<div id="receipt" hidden aria-live="polite"></div>
 <section id="results" hidden>
 <div id="highlights">
 <div class="line"><h2>优先推荐</h2><button class="muted" id="why"><svg><use href="#info"/></svg>乐观估计 · 不考虑车况</button></div>

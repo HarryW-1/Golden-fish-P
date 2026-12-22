@@ -12,6 +12,31 @@ let saved = new Set();
 try { saved=new Set(JSON.parse(localStorage.getItem(savedKey)||'[]')); } catch {}
 let data, visible=[], current=new Map(), favorites=false, page=1, seq=0, applied;
 const size=25;
+let providers=[], busy=false, lastAI=null;
+function mode() {
+  const id=$('model').value;
+  const provider=providers.find(x=>x.id===id);
+  $('ready').textContent=!id?'离线 · 免费':provider?.ready?'密钥已配置':'待配置密钥';
+  $('submit').textContent=id?'AI 找车':'找车';
+  $('notice').hidden=!id;
+  $('filters').querySelector('.primary').textContent=id?'应用并 AI 找车':'应用筛选';
+  if(data&&!$('results').hidden) receipt();
+}
+async function statusModels(){
+  try {
+    const res=await fetch('/api/models');
+    if(res.ok) providers=await res.json();
+  } catch {}
+  mode();
+}
+$('model').onchange=statusModels;
+$('keys').onclick=async()=>{
+  await statusModels();
+  show('<h2>配置模型密钥</h2><p>双击项目目录的 <b>setup-ai.bat</b>，在对应密码框粘贴完整密钥，确认字符数后点保存。不需要的服务留空。请勿把密钥放进找车输入框。</p>'+
+    providers.map(p=>'<p>'+esc(p.name)+' · '+(p.ready?'已配置，调用时验证权限':'未配置')+'</p>').join('')+
+    '<p>密钥由 Windows 当前用户加密保存。设置后重新选择模型即可。只有主动提交 AI 找车才会产生 API 请求。快捷示例、查看全部和刷新只查本机。</p>');
+};
+window.addEventListener('focus',statusModels);
 function star(r){
   return '<button class="star icon" data-star="'+esc(r.id)+'" aria-label="收藏 '+esc(r.city+' '+r.title)+'" aria-pressed="'+saved.has(r.id)+'">'+icon('heart')+'</button>';
 }
@@ -26,7 +51,8 @@ function facts(r){
 function card(r,i){
   return '<article class="pick" data-id="'+esc(r.id)+'"><div class="cardtop"><span class="rank">'+['首选','推荐 02','推荐 03'][i]+'</span><button class="name" title="'+esc(r.title)+'">'+esc(label(r))+'</button>'+star(r)+'</div>'+
     '<div class="subtitle">'+esc(subtitle(r))+'</div><div class="money">'+price(r.price)+'<small>万</small></div>'+facts(r)+
-    '<div class="reason">'+diff(r)+(r.caution?' <span class="warn">低价待核实</span>':'')+'</div></article>';
+    '<div class="reason">'+diff(r)+(r.caution?' <span class="warn">低价待核实</span>':'')+'</div>'+
+    (r.ai_reason?'<div class="explain"><b>AI 推荐理由</b> · '+esc(r.ai_reason)+'</div>':'')+'</article>';
 }
 function row(r) {
   const flag=r.review || (r.caution?'低价待核实':'');
@@ -36,7 +62,8 @@ function row(r) {
 function chips(f){
   const labels=[data.series_name,f.badge && f.badge+' TFSI',f.drive,f.city,f.electric && 'e-tron',
     f.model_year && f.model_year+'款',f.year && f.year+'年',f.age && '采集车龄 ≤ '+f.age+' 年',
-    ...(f.terms||[]),applied.get('scope')==='history' && '全部历史'];
+    ...(f.terms||[]),...(f.exclude_terms||[]).map(t=>'排除 '+t),
+    ({km:'低里程优先',price:'低价优先',year:'新年款优先'})[f.priority],applied.get('scope')==='history' && '全部历史'];
   for (const [k,t,u] of [['min_price','≥ ',' 万'],['max_price','≤ ',' 万'],['max_km','≤ ',' 公里'],['min_year','≥ ',' 年'],['max_year','≤ ',' 年']]){
     if(k in f) labels.push(t+fmt(f[k])+u);
   }
@@ -52,7 +79,15 @@ function paginate(to){
   $('prev').disabled=page===1;
   $('next').disabled=page===last;
 }
+function receipt(){
+  const a=data.ai;
+  $('receipt').hidden=favorites||(!a&&!$('model').value);
+  $('receipt').textContent=a?[a.model+' 解析 · Python 筛选',a.calls+' 次请求',a.elapsed+' 秒',
+    '输入 '+a.input_tokens+' / 输出 '+a.output_tokens+' tokens',a.reasoning_tokens?'输出含思考 '+a.reasoning_tokens+' tokens':'',a.warning].filter(Boolean).join('  ·  '):'当前结果来自本地规则。点击 AI 找车可用所选模型重新分析。';
+  if(a&&a.alias!==$('model').value)$('receipt').textContent+='  ·  模式已切换，重新找车后生效。';
+}
 function render(to=1){
+  receipt();
   visible=favorites?data.rows.filter(r=>saved.has(r.id)):data.rows;
   current=new Map(visible.map(r=>[r.id,r]));
   $('count').textContent=saved.size;
@@ -79,19 +114,28 @@ function request(){
   for(const k of [...p.keys()]) if(!p.get(k)) p.delete(k);
   return p;
 }
-async function run(p=request()){
+async function run(p=request(), model=''){
+  if(busy)return;
   const ticket=++seq;
-  p.set('sort',$('sort').value);
-  $('message').textContent='正在读取本地车源…';
+  p.set('sort',model?'rank':$('sort').value);
+  if(model){
+    busy=true;
+    $('sort').value='rank';
+    for(const e of document.querySelectorAll('#hero button,#hero input,#model,#filters input,#filters select,#filters button,#tools button,nav button,#refresh')) e.disabled=true;
+  }
+  $('message').textContent=model?'正在解析需求、筛选本地车源并生成推荐理由…':'正在读取本地车源…';
+  $('receipt').hidden=true;
   $('results').hidden=true;
   $('tags').textContent='';
   $('broaden').hidden=true;
   try {
-    const res=await fetch('/api/search?'+p);
+    const res=await (model ? fetch('/api/ai-search',{method:'POST',headers:{'Content-Type':'application/json','X-GF-Action':'search'},
+      body:JSON.stringify({...Object.fromEntries(p),model})}):fetch('/api/search?'+p));
     const d=await res.json();
     if(ticket!==seq) return;
     if(!res.ok) throw Error(d.error);
     data=d;
+    if(!favorites) lastAI=d.ai?{data:d,applied:p}:null;
     applied=p;
     const old=$('city').value;
     $('city').replaceChildren(new Option('不限',''),...d.cities.map(c=>new Option(c,c)));
@@ -100,6 +144,12 @@ async function run(p=request()){
     render();
   } catch(e){
     if(ticket===seq) $('message').textContent=e instanceof TypeError?'本地服务未连接，请双击 find-usb.bat 后刷新。':e.message;
+  } finally {
+    if(model){
+      busy=false;
+      for(const e of document.querySelectorAll('#hero button,#hero input,#model,#filters input,#filters select,#filters button,#tools button,nav button,#refresh')) e.disabled=false;
+      statusModels();
+    }
   }
 }
 function show(html){
@@ -110,11 +160,12 @@ function details(r){
   const source=data.runs.find(s=>s.run===r.run);
   const items=[['列表年份',r.year+' 年'],['里程',fmt(r.km)+' 公里'],['城市',r.city],['列表时间',r.time],['同组比较',diff(r)+'（'+r.peers+' 条可比）'],['来源',day(r.run)+' · CSV 第 '+r.row+' 条'],['采集条件',source.filters],['批次目录',r.run]];
   show('<h2>'+esc(r.title)+'</h2><div class="money">'+price(r.price)+'<small>万</small></div>'+
+    (r.ai_reason?'<p>AI 推荐理由 · '+esc(r.ai_reason)+'</p>':'')+
     (r.review||r.caution?'<p class="warn">'+esc(r.review||r.caution)+'</p>':'')+
     '<dl>'+items.map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl>'+
     '<p>按列表标价、里程和年款做乐观比较。车况、手续和在售状态尚未核实。</p>');
 }
-$('why').onclick=()=>show('<h2>如何选出推荐车源</h2><p>在本次匹配结果中，按车系和动力标号分组。没有标号时按车型分组。不同年款和选装可能在同一组。</p><p>标价越低占 60%，里程越少占 25%，年款越新占 15%。各项按组内排名计算，同值取平均名次，再从各组综合排序取前三条。</p><p>待复核记录保留在清单中，不参与推荐或同组比价。同组少于 3 条不显示价差。低于同组中位价超过 20% 时提醒核实。清单顶部中位价包含全部匹配记录。</p><p>乐观估计假设车况相同，仅供确定看车顺序，不判断实际价值或成交价。</p>');
+$('why').onclick=()=>show('<h2>如何选出推荐车源</h2><p>在本次匹配结果中，按车系和动力标号分组。没有标号时按车型分组。不同年款和选装可能在同一组。</p><p>默认标价越低占 60%，里程越少占 25%，年款越新占 15%。各项按组内排名计算，同值取平均名次，再从各组综合排序取前三条。若 AI 提取了低价、低里程或新年款偏好，Python 先按偏好排序，综合排名用于打破平局。</p><p>待复核记录保留在清单中，不参与推荐或同组比价。同组少于 3 条不显示价差。低于同组中位价超过 20% 时提醒核实。清单顶部中位价包含全部匹配记录。</p><p>乐观估计假设车况相同，仅供确定看车顺序，不判断实际价值或成交价。AI 文字仅作参考，请核对列表数据。</p>');
 $('sources').onclick=()=>{if(data) show('<h2>本地采集批次</h2><p>仅使用已滚动到底的批次。默认每组条件取最新一次，跨批次按采集指纹去重。记录可能已下架或重复发布。</p>'+data.runs.map(s=>'<p><b>'+esc(day(s.run))+'</b> '+(s.warning?'需核对批次':'')+'<br>'+esc(s.filters)+'</p>').join(''))};
 $('close').onclick=()=>$('popup').close();
 $('popup').onclick=e=>{if(e.target===$('popup')) $('popup').close()};
@@ -129,11 +180,19 @@ $('results').onclick=e=>{
   catch {show('<h2>无法保存收藏</h2><p>请允许浏览器使用本地存储。</p>')}
 };
 function view(mode) {
+  if(busy)return;
   favorites=mode;
   $('hero').hidden=$('tools').hidden=mode;
   $('home').classList.toggle('on',!mode);
   $('saved').classList.toggle('on',mode);
   collapse();
+  if(!mode&&lastAI){
+    ++seq;
+    data=lastAI.data; applied=lastAI.applied;
+    $('message').textContent='';
+    sortAI();
+    return;
+  }
   run();
 }
 function collapse(){
@@ -152,10 +211,20 @@ function example(q,keepScope=false){
 }
 $('home').onclick=()=>view(false);
 $('saved').onclick=()=>view(true);
-$('ask').onsubmit=e=>{e.preventDefault();if($('filters').reportValidity())run()};
-$('filters').onsubmit=e=>{e.preventDefault();collapse();run()};
-$('sort').onchange=()=>run(new URLSearchParams(applied));
-$('refresh').onclick=()=>run();
+function sortAI(){
+  const key=$('sort').value;
+  const rows=[...lastAI.data.rows];
+  if(key!=='rank'){
+    const sign=['year','time'].includes(key)?-1:1;
+    rows.sort((a,b)=>sign*(a[key]===b[key]?0:a[key]<b[key]?-1:1));
+  }
+  data={...lastAI.data,rows};
+  render();
+}
+$('ask').onsubmit=e=>{e.preventDefault();if($('filters').reportValidity())run(request(),$('model').value)};
+$('filters').onsubmit=e=>{e.preventDefault();collapse();run(request(),$('model').value)};
+$('sort').onchange=()=>data.ai?sortAI():run(new URLSearchParams(applied));
+$('refresh').onclick=()=>{statusModels();run()};
 $('adjust').onclick=()=>{
   $('filters').hidden=!$('filters').hidden;
   $('adjust').setAttribute('aria-expanded',String(!$('filters').hidden));
@@ -174,11 +243,13 @@ $('download').onclick=()=>{
     if(typeof v==='string' && /^[\s]*[=+\-@]/.test(s)) s="'"+s;
     return '"'+s.replaceAll('"','""')+'"';
   };
-  const csv=['批次,原序号,车辆配置名,价格(万元),年份,里程(公里),城市,列表时间,车系,年款,车型,配置版本,动力,标签,复核提示,价差提示,同组中位价(万元),低于同组中位价(万元)',...visible.map(r=>fields.map(k=>cell(r[k])).join(','))];
+  fields.push('ai_reason');
+  const csv=['批次,原序号,车辆配置名,价格(万元),年份,里程(公里),城市,列表时间,车系,年款,车型,配置版本,动力,标签,复核提示,价差提示,同组中位价(万元),低于同组中位价(万元),AI推荐理由',...visible.map(r=>fields.map(k=>cell(r[k])).join(','))];
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob(['\ufeff'+csv.join('\r\n')],{type:'text/csv;charset=utf-8'}));
   a.download='GF_'+(favorites?'收藏':'匹配')+'_'+visible.length+'条.csv';
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),2000);
 };
+statusModels();
 run();

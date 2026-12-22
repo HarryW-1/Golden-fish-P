@@ -170,7 +170,8 @@ def matches(row, f):
         drives = ("quattro","xdrive","4matic","四驱") if f["drive"] == "四驱" else (f["drive"],)
         if not any(t in title for t in drives):
             return False
-    return all(word in title for word in f.get("terms", []))
+    return (all(word in title for word in f.get("terms", [])) and
+            not any(word in title for word in f.get("exclude_terms", [])))
 
 
 def peer_key(r):
@@ -208,6 +209,13 @@ def search(q="", *, path=DB, scope="latest", sort="rank", **params):
     data, runs = inventory(path, scope)
     cities = sorted({r["city"] for r in data if r["city"]})
     filters = parse(q, cities, params)
+    return select(data, runs, cities, filters, sort)
+
+
+def select(data, runs, cities, filters, sort="rank"):
+    """The same Python engine applies validated local or AI criteria."""
+    if sort not in SORTS:
+        raise ValueError("未知排序方式")
     unique = {}
     found = {}
     for r in data:
@@ -216,6 +224,13 @@ def search(q="", *, path=DB, scope="latest", sort="rank", **params):
             found.setdefault(r["id"], r)
     rows = list(found.values())
     picks = rank(rows)
+    priority = filters.get("priority", "rank")
+    if priority != "rank":
+        keys = {"km":"km", "price":"price", "year":"model_year"}
+        eligible = [r for r in rows if not r["review"]]
+        eligible.sort(key=lambda r:r[keys[priority]], reverse=priority=="year")
+        picks = eligible[:3]
+        rows = eligible + [r for r in rows if r["review"]]
     if sort != "rank":
         rows.sort(key=lambda r:r[sort], reverse=sort in ("year","time"))
     family = filters.get("series")
