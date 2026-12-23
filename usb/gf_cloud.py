@@ -24,10 +24,12 @@ INTENT = """将中文找车需求转为一个 JSON 对象 {"filters":{...}}。�
 badge 仅限A6动力标号 "40"/"45"/"50"/"55"。55的A6指动力，55万指预算。不要推断四驱或排量。
 terms 为标题必须同时包含的字符串。宝马、奔驰的车型代号和配置名各占一项，不放进 badge。完整保留“版”“型”“套装”等后缀，运动版不能缩成运动。
 exclude_terms 为排除词。排除整个系列用共同词根（排除皓夜版用“皓夜”，覆盖皓夜运动版）；只排除某具体子版则保留全称。车系和已表达的条件不重复放入标题词。
-min_price、max_price 用万元数字，max_km 用公里整数，界限含等号。中文数词转数字，万公里乘一万。
+min_price、max_price 用万元数字，min_km、max_km 用公里整数，界限含等号。中文数词转数字。wkm、万km、万公里都是万公里，单独 w 才是万元。区间左右共用末尾单位。
+例如“2023款 2024 年上牌，1.5-3.2wkm，10-13.5w” → {"filters":{"model_year":2023,"year":2024,"min_km":15000,"max_km":32000,"min_price":10,"max_price":13.5}}
+自动挡写 transmission:"自动"，不要放入标题词。保留精确动力标号、驱动、配置名，如 330TSI 自动两驱豪华版写 terms:["330TSI","两驱","豪华版"]。
 year 是列表年份，model_year 是标题年款，二者都是单个四位整数，可同时出现。列表年份区间用 min_year、max_year。age 只填车龄上限整数年，不换算。
 city 去掉市字。drive 限四驱、quattro、xdrive、4matic。前驱、后驱用 terms。仅A6纯电用 electric:true，A6排除纯电用 exclude_terms:["e-tron"]。其他车的能源形式用标题词。
-续航里程用 terms 中的 "500km" 等标签，电池度数用 "80kWh"，座位数写 "6座"。只有车辆已跑里程才是 max_km。不要把参数或动力标号写进预算。口语二二年款是2022款。
+续航里程用 terms 中的 "500km" 等标签，电池度数用 "80kWh"，座位数写 "6座"。只有车辆已跑里程才是 min_km 和 max_km。不要把参数或动力标号写进预算。口语二二年款是2022款。
 明确偏好才填 priority，省钱用 price、少里程用 km、新年款用 year。单纯上限不代表排序。
 示例（勿复制未提及的条件）：
 2024款、列表2025年的A6四驱 → {"filters":{"series":"a6","model_year":2024,"year":2025,"drive":"四驱"}}
@@ -187,7 +189,7 @@ def validate(intent, question, cities, manual):
     basic = set(LIMITS)|{"series","badge","city"}
     if not question:  # re-ranking previously validated results
         basic.update(("body","interior"))
-    if f.keys()-basic-{"terms","exclude_terms","year","model_year","age","drive","electric","priority"}:
+    if f.keys()-basic-{"transmission","terms","exclude_terms","year","model_year","age","drive","electric","priority"}:
         raise AIError("模型给出了不支持的条件，请简化需求")
     if "series" in f and f["series"]==5:
         f["series"]="5"
@@ -196,6 +198,10 @@ def validate(intent, question, cities, manual):
     if not all(isinstance(v,(int,float,str)) and type(v)!=bool for k,v in f.items() if k in basic):
         raise AIError("筛选值类型错误")
     criteria = parse("",cities,{k:v for k,v in f.items() if k in basic})
+    if "transmission" in f:
+        if f["transmission"]!="自动" or (question and "自动" not in question):
+            raise AIError("变速箱条件不明确，请核对原文")
+        criteria["transmission"]="自动"
     for key in ("year","model_year"):
         if key in f:
             criteria[key]=number("min_year", f[key])
@@ -240,7 +246,11 @@ def validate(intent, question, cities, manual):
         explicit=parse(question,cities,{})
     except ValueError:
         explicit={}
-    for k in ("series","badge","city","year","model_year","age",*LIMITS):
+    if explicit.get("transmission") and criteria.get("terms"):
+        # Some models attach the gearbox to the front of a trim name.
+        words=[re.sub(r"^自动[挡档]?(?=两驱|四驱|前驱|后驱|$)","",w) for w in criteria["terms"]]
+        criteria["terms"]=[w for w in words if w]
+    for k in ("series","badge","city","year","model_year","age","transmission",*LIMITS):
         if k in explicit:
             if k in criteria and criteria[k]!=explicit[k]:
                 raise AIError("模型理解与明确的数字或车型条件冲突，请改写需求")
@@ -255,7 +265,7 @@ def validate(intent, question, cities, manual):
             raise ValueError("文字要求与手动筛选冲突，请检查条件")
         else:
             criteria[key]=value
-    for name in ("price","year"):
+    for name in ("price","year","km"):
         if criteria.get("min_"+name,0)>criteria.get("max_"+name,float("inf")):
             raise ValueError("筛选范围没有交集，请检查上限与下限")
     return criteria
@@ -385,15 +395,29 @@ def ai_search(model, q, *, path=DB, scope="latest", sort="rank", send=transmit, 
         stats["reviews"].append("采用 Terra 解析")
         return reviewed,"terra"
 
+    # For explicit ranges with identifiable titles, keep both bounds in Python.
+    # Free-form requests and unmatched terms still use the selected interpreter.
     try:
-        if not q and colors:
+        local=parse(q,cities,{})
+    except ValueError:
+        local={}
+    use_local={"min_km","max_km"}<=local.keys() and not UNSUPPORTED.search(q)
+    if use_local and local.get("terms"):
+        from gf_finder import matches
+        use_local=any(matches(row,{"terms":local["terms"]}) for row in data)
+    try:
+        if use_local:
+            criteria=parse(q,cities,manual)
+            result,chosen=select(data,runs,cities,criteria,sort),primary
+            stats["reviews"].append("已在本地解析里程区间和明确条件")
+        elif not q and colors:
             result,chosen=select(data,runs,cities,manual,sort),primary
         else:
             result,chosen=choose()
     except (AIError,ValueError) as exc:
         exc.stats=finish()
         raise
-    stats.update(model=MODELS[chosen].model,provider=MODELS[chosen].provider,intent_model=chosen)
+    stats.update(model=MODELS[chosen].model,provider=MODELS[chosen].provider,intent_model="local" if use_local else chosen)
     by_key={r["id"]:r for r in result["rows"]}
     picks=[by_key[k] for k in result["recommendations"]]
     if picks:

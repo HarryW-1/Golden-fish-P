@@ -24,7 +24,7 @@ function mode() {
   }
   $('submit').textContent=id?'AI 找车':'找车';
   $('notice').hidden=!id;
-  $('notice').textContent=id==='auto'?'提交后由 DeepSeek High 解析，必要时将原话或比较摘要交给 OpenAI Terra 复核。最多 4 次计费请求，请勿输入联系方式。':'仅调用所选模型，发送需求与最多 3 条候选的比较摘要。最多 2 次计费请求，请勿输入联系方式。';
+  $('notice').textContent=id==='auto'?'明确的里程区间和车型优先本地解析。复杂需求由 DeepSeek High 解析，必要时交给 OpenAI Terra 复核。最多 4 次计费请求，请勿输入联系方式。':'明确的里程区间和车型优先本地解析。需要 AI 时仅调用所选模型解析需求或生成推荐理由。最多 2 次计费请求，请勿输入联系方式。';
   $('filters').querySelector('.primary').textContent=id?'应用并 AI 找车':'应用筛选';
   if(data&&!$('results').hidden) receipt();
 }
@@ -70,12 +70,12 @@ function row(r) {
     '<td><b>'+price(r.price)+'</b></td><td>'+r.year+'</td><td>'+fmt(r.km)+'</td><td>'+esc(r.city)+'</td><td>'+esc(r.time.slice(0,16))+'</td><td>'+star(r)+'</td></tr>';
 }
 function chips(f){
-  const labels=[data.series_name,f.badge && f.badge+' TFSI',f.drive,f.city,f.body&&'外观 '+f.body,f.interior&&'内饰 '+f.interior,f.electric && 'e-tron',
-    f.model_year && f.model_year+'款',f.year && f.year+'年',f.age && '采集车龄 ≤ '+f.age+' 年',
+  const labels=[data.series_name,f.badge && f.badge+' TFSI',f.drive,f.transmission&&'自动挡',f.city,f.body&&'外观 '+f.body,f.interior&&'内饰 '+f.interior,f.electric && 'e-tron',
+    f.model_year && f.model_year+'款',f.year && '上牌 '+f.year+'年',f.age && '采集车龄 ≤ '+f.age+' 年',
     ...(f.terms||[]),...(f.exclude_terms||[]).map(t=>'排除 '+t),
     ({km:'低里程优先',price:'低价优先',year:'新年款优先'})[f.priority],
     ({history:'全部历史',pending:'待核 1/2',delisted:'推定下架 2/2'})[applied.get('scope')]];
-  for (const [k,t,u] of [['min_price','≥ ',' 万'],['max_price','≤ ',' 万'],['max_km','≤ ',' 公里'],['min_year','≥ ',' 年'],['max_year','≤ ',' 年']]){
+  for (const [k,t,u] of [['min_price','≥ ',' 万'],['max_price','≤ ',' 万'],['min_km','≥ ',' 公里'],['max_km','≤ ',' 公里'],['min_year','≥ ',' 年'],['max_year','≤ ',' 年']]){
     if(k in f) labels.push(t+fmt(f[k])+u);
   }
   return labels.filter(Boolean).map(s=>'<span>'+esc(s)+'</span>').join('') || '<span>全部车源</span>';
@@ -431,6 +431,9 @@ if(reusePlan){
   $('pendingStock').hidden=$('goneStock').hidden=true;
   $('reset').textContent='清空附加条件';
 }
+// Opening a shared search only runs local filters, even with an AI mode selected.
+const initialQuery=new URLSearchParams(location.hash.slice(1)).get('q');
+if(!reusePlan && initialQuery) $('q').value=initialQuery;
 mode();
 if(!reusePlan)statusModels();
 run();

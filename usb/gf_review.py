@@ -33,7 +33,7 @@ def explicit_limits(q,cities):
         fields=parse(text,cities,{})
     except ValueError:
         return {}
-    return {k:v for k,v in fields.items() if k in set(LIMITS)|{"year","model_year","age","badge","series","city","drive"}}
+    return {k:v for k,v in fields.items() if k in set(LIMITS)|{"year","model_year","age","badge","series","city","drive","transmission"}}
 
 def known_words(question, data):
     """Rebuild from this search's completed batches, including new model years."""

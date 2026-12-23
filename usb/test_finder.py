@@ -10,7 +10,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 import finder
-from gf_finder import search, matches
+from gf_finder import search, matches, parse
 
 
 class HomeNamesTests(unittest.TestCase):
@@ -34,6 +34,49 @@ class HomeNamesTests(unittest.TestCase):
         for title in ("示例 2020款 ABC 后轮驱动版","示例 ABC 2021款 后驱版"):
             self.assertTrue(matches({"title":title},{"terms":["示例","abc","后驱"]}))
         self.assertFalse(matches({"title":"ET5T Touring"},{"terms":["ET5"],"exclude_terms":["ET5T"]}))
+
+
+class RangeTests(unittest.TestCase):
+    def test_unit_intervals(self):
+        expected=dict(min_km=15000,max_km=32000,min_price=10,max_price=13.5)
+        for text in ["1.5-3.2wkm，10-13.5w","1.5WKM 至 3.2 WKM 10W–13.5W",
+                     "里程1.5万到3.2万公里，预算10万至13.5万元",
+                     "15000公里-32000km 10~13.5万","15000-32000公里 10-13.5 W"]:
+            self.assertEqual(parse(text,[],{}),expected)
+        self.assertEqual(parse("3.2wkm",[],{}),dict(max_km=32000))
+        self.assertEqual(parse("2023 年款，2024 年上牌",[],{}),dict(year=2024,model_year=2023))
+        self.assertEqual(parse("1-3wkm",[],dict(min_km=20000,max_km=25000)),
+                         dict(min_km=20000,max_km=25000))
+        for bad in ("4-2wkm","13.5-10w"):
+            with self.assertRaises(ValueError):
+                parse(bad,[],{})
+        with self.assertRaises(ValueError):
+            parse("1-3wkm",[],dict(min_km=30001))
+
+    def test_strict_trim_and_gearbox(self):
+        from gf_cloud import ai_search,validate
+        q="示例L 2023款 330TSI 自动两驱优享版  2024 年上牌，1.5-3.2wkm，10-13.5w"
+        f=parse(q,[],{})
+        title="示例车 2023款 示例L 2.0TSI 330TSI 两驱优享版"
+        car=dict(id="unknown",title=title,km=15000,price=10,year=2024,model_year=2023,
+                 family="示例车",variant="示例L",engine="2.0TSI",series="",badge="",review="",city="示例城")
+        confirmed=dict(car,id="confirmed",km=32000,price=13.5,title=title.replace("两驱","自动 两驱"))
+        self.assertTrue(matches(confirmed,f))
+        for change in (dict(km=14999),dict(km=32001),dict(year=2023),dict(model_year=2024),
+                       dict(price=9.99),dict(price=13.51),dict(title=title.replace("两驱","手动两驱")),
+                       dict(title=title.replace("330","300")),dict(title=title.replace("优享","豪华"))):
+            self.assertFalse(matches(dict(car,**change),f))
+        self.assertEqual(validate({"filters":f},"",[],{}),f)
+        with patch("gf_cloud.inventory",return_value=([car],[])),patch("gf_cloud.secret",side_effect=AssertionError):
+            for mode in ("sol","auto","deepseek","terra","luna"):
+                result=ai_search(mode,q)
+                self.assertEqual((result["total"],result["review"],result["ai"]["calls"]),(1,1,0))
+                self.assertIn("自动挡待核",result["rows"][0]["review"])
+                self.assertFalse(result["recommendations"])
+                self.assertEqual(result["filters"],f)
+        self.assertEqual(car["review"],"")
+        from gf_finder import select
+        self.assertEqual(select([car,confirmed],[],[],f)["recommendations"],["confirmed"])
 
 
 class FinderTests(unittest.TestCase):

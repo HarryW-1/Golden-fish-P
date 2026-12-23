@@ -26,7 +26,7 @@ SERIES_RE = {
     "5": r"(?:宝马\s*)?5\s*系",
 }
 SORTS = ("rank", "price", "km", "year", "time")
-LIMITS = {"min_price": "最低价", "max_price": "最高价", "max_km": "最大公里数",
+LIMITS = {"min_price": "最低价", "max_price": "最高价", "min_km": "最小公里数", "max_km": "最大公里数",
           "min_year": "最早年份", "max_year": "最晚年份"}
 
 
@@ -292,15 +292,31 @@ def parse(q, cities, params):
     # Remove unit-bearing amounts before interpreting standalone Audi badges.
     n = r"(\d+(?:\.\d+)?)"
     suffix = r"(?:以内|以下|之内|内)?"
-    text = re.sub(r"(?<![\d.])"+n+r"\s*(万)?\s*(?:公里|千米|km)"+suffix,
-                  lambda m: limit("max_km", format(Decimal(m[1])*(10000 if m[2] else 1), "f")), text)
-    text = re.sub(n+r"\s*万?\s*(?:到|至|[-~])\s*"+n+r"\s*万(?:元)?"+suffix,
+    # Consume the entire odometer interval before matching w as a price unit.
+    # When only the right side has a unit, it applies to both endpoints.
+    sep = r"\s*(?:到|至|[-~–—－])\s*"
+    km = r"(?:公里|千米|km)"
+    start = r"(?<![\d.])"+n
+    def distance(value,unit):
+        return format(Decimal(value)*(10000 if unit.strip().startswith(("万","w")) else 1),"f")
+    def mileage_range(m):
+        return (limit("min_km",distance(m[1],m[2] or m[4]))+
+                limit("max_km",distance(m[3],m[4])))
+    text = re.sub(start+r"\s*((?:万|w)(?:\s*"+km+r")?|"+km+r")?"+sep+
+                  n+r"\s*([万w]?\s*"+km+r")"+suffix, mileage_range,text)
+    text = re.sub(start+r"\s*([万w]?\s*"+km+r")"+suffix,
+                  lambda m:limit("max_km",distance(m[1],m[2])),text)
+    price_unit=r"[万w](?!\s*(?:公里|千米|km|kwh))元?"
+    text = re.sub(start+r"\s*(?:"+price_unit+r")?"+sep+n+r"\s*"+price_unit+suffix,
                   lambda m: limit("min_price", m[1])+limit("max_price", m[2]), text)
-    text = re.sub(n+r"\s*(?:万(?:元)?|w)"+suffix,
-                  lambda m: limit("max_price", m[1]), text)
+    text = re.sub(start+r"\s*"+price_unit+suffix,lambda m:limit("max_price", m[1]),text)
     text = re.sub(r"预算\s*"+n+suffix, lambda m: limit("max_price", m[1]), text)
-    text = re.sub(r"(20\d{2})款", lambda m: put("model_year", int(m[1])), text)
-    text = re.sub(r"(20\d{2})年", lambda m: put("year", int(m[1])), text)
+    text = re.sub(r"(20\d{2})\s*(?:年\s*)?款", lambda m: put("model_year", int(m[1])), text)
+    text = re.sub(r"(?:首次)?(?:上牌年份|上牌时间|上牌|登记年份|注册年份)\s*[:：]?\s*(20\d{2})\s*年?"
+                  r"|(20\d{2})\s*年\s*(?:首次)?(?:上牌|登记|注册)?",
+                  lambda m:put("year",int(m[1] or m[2])),text)
+    text = re.sub(r"自动(?:挡|档)?(?=\s*(?:两驱|前驱|后驱|四驱|2wd|4wd)|\s|$)",
+                  lambda _:put("transmission","自动"),text)
     ages = {"一":1, "两":2, "二":2, "三":3, "四":4, "五":5}
     text = re.sub(r"(?:车龄)?([一两二三四五]|\d{1,2})年(?:车龄)?(?:以内|以下|内)",
                   lambda m: put("age", ages[m[1]] if m[1] in ages else int(m[1])), text)
@@ -336,10 +352,20 @@ def parse(q, cities, params):
             put("badge", str(value))
         else:
             raise ValueError("存在不支持的筛选参数")
-    for kind in ("year", "price"):
+    for kind in ("year", "price", "km"):
         if filters.get("min_"+kind, 0) > filters.get("max_"+kind, float("inf")):
             raise ValueError("筛选下限大于上限")
     return filters
+
+
+def transmission(title):
+    """Use explicit drivetrain labels only. A power badge alone proves no gearbox."""
+    if re.search(r"手动|(?<![a-z])(?:\d+)?mt(?![a-z])",title,re.I):
+        return "手动"
+    if re.search(r"自动(?:挡|档|变速|(?=\s|两驱|四驱|前驱|后驱|$))|手自一体|双离合|无级变速|"
+                 r"(?<![a-z])(?:\d+)?(?:at|dsg|dct|cvt)(?![a-z])",title,re.I):
+        return "自动"
+    return ""
 
 
 def matches(row, f):
@@ -352,6 +378,8 @@ def matches(row, f):
             if bound == "max" and row[field] > f[key] or bound == "min" and row[field] < f[key]:
                 return False
     if "age" in f and (row["max_age"] is None or row["max_age"] > f["age"]):
+        return False
+    if "transmission" in f and transmission(row["title"])=="手动":
         return False
     title = title_text(row["title"])
     if f.get("electric") and not title_contains(title,"纯电",row["title"]):
@@ -414,6 +442,8 @@ def select(data, runs, cities, filters, sort="rank"):
     for r in data:
         unique.setdefault(r["id"], r)
         if matches(r, filters):
+            if "transmission" in filters and not transmission(r["title"]):
+                r=dict(r,review="；".join(filter(None,[r.get("review"),"标题未注明变速箱，自动挡待核"])))
             found.setdefault(r["id"], r)
     rows = list(found.values())
     picks = rank(rows)
