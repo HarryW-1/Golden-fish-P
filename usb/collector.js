@@ -26,7 +26,7 @@ function describe(p){
   const units={'车龄':'年','里程':'万公里','价格':'万','排量':'T/L','上牌年份':'年'};
   const [lo,hi]=p.model_year||[];
   const year=!p.model_year?'':lo===hi?lo+'款':!hi?lo+'款及以后':!lo?hi+'款及以前':lo+'–'+hi+'款';
-  return [p.city||'当前城市',p.query,year,p.all_ages?'不限车龄':'',...Object.entries(p.ranges).map(([k,v])=>k+' '+v.join('–')+units[k]),...Object.entries(p.options).map(([k,v])=>(k==='车身颜色'?'外观颜色':k)+' '+v),p.read_colors?'逐车核对详情颜色':''].filter(Boolean).join(' · ');
+  return [p.city||'当前城市',p.query,year,p.all_ages?'不限车龄':'',...Object.entries(p.ranges).map(([k,v])=>k+' '+v.join('–')+units[k]),...Object.entries(p.options).map(([k,v])=>(k==='车身颜色'?'外观颜色':k)+' '+v)].filter(Boolean).join(' · ');
 }
 let lookupId=0;
 async function lookupLocal(){
@@ -59,6 +59,11 @@ async function strategy(){
   try{
     const r=await api({action:'strategy',plan,full_days:+$('fullDays').value});
     if(v!==strategyVersion)return;
+    if(r.parts){
+      el.innerHTML=r.parts.map((p,i)=>'<b>'+(i?'② 白色':'① 黑色')+' · '+({full:'预计全量',delta:'预计增量 · 最新发布',arrivals:'预计增量 · 新到'})[p.mode]+'</b><p>'+safe(p.reason)+'</p>').join('');
+      $('policy').textContent=policy;
+      return;
+    }
     const last=r.base?' · 上次全量 '+r.base.slice(4,6)+'/'+r.base.slice(6,8)+' '+r.base.slice(9,11)+':'+r.base.slice(11,13):'';
     el.innerHTML='<b>'+({full:'预计全量',delta:'预计增量 · 最新发布',arrivals:'预计增量 · 新到'})[r.mode]+last+'</b><p>'+safe(r.reason)+'。执行时重新判断。</p>';
     $('policy').textContent=r.mode==='full'?policy:r.mode==='arrivals'?'新到增量只核实出现的车源，不累计缺失，不延长全量周期。':'仅核实出现的车源。增量未命中会继续读到底，符合全量核验条件后才计缺失。';
@@ -70,7 +75,7 @@ function showPlan(){
   strategy();
   lookupLocal();
   $('preview').hidden=false;
-  $('preview').textContent='请核对 · '+describe(plan)+(plan.model_year?'。按配置名筛选年款，缺少年款的单独待复核。':'');
+  $('preview').textContent=(plan.options['车身颜色']==='黑色或白色'?'同一手机 · 先采黑色，再采白色，其他条件相同。':'请核对 · ')+describe(plan)+(plan.model_year?'。按配置名筛选年款，缺少年款的单独待复核。':'');
 }
 function reset(){
   strategyVersion++;$('strategy').hidden=true;lookupId++;$('reuseBox').hidden=true;$('reuseLink').hidden=true;
@@ -91,7 +96,7 @@ function mode(value){
 }
 $('feed').onclick=()=>mode(true);$('query').onclick=()=>mode(false);
 $('refresh').onclick=devices;
-for(const id of ['body','interior','readColors'])$(id).onchange=reset;
+for(const id of ['body','interior'])$(id).onchange=reset;
 $('command').oninput=reset;$('model').onchange=reset;$('interval').onchange=update;
 document.querySelectorAll('.examples button').forEach(b=>b.onclick=()=>{$('command').value=b.textContent;reset()});
 $('submit').onclick=async()=>{
@@ -100,7 +105,7 @@ $('submit').onclick=async()=>{
   busy=true;update();message();
   try{
     if(!feed&&!plan){
-      const response=await api({action:'preview',text:$('command').value,model:$('model').value,body:$('body').value,interior:$('interior').value,read_colors:$('readColors').checked});
+      const response=await api({action:'preview',text:$('command').value,model:$('model').value,body:$('body').value,interior:$('interior').value});
       if(current!==version)return;
       if(response.plan.kind!=='search')throw Error('按车型采集需要一个车系。要采集新到车源，请切换到「全国新到」。');
       plan=response.plan;
@@ -126,7 +131,7 @@ $('submit').onclick=async()=>{
     const req={action:'add',serial,full_days:+$('fullDays').value,hold:$('hold').checked,
       retries:+$('retries').value,retry_sec:+$('retrySec').value,plan:feed?{kind:'feed',count:+$('amount').value}:plan,minutes:+$('interval').value};
     const result=await api(req);
-    if(current===version){reset();message('任务 #'+result.id+' 已提交，执行情况见任务队列。')}
+    if(current===version){reset();message(result.ids?.length===2?'已加入队列，先采黑色 #'+result.ids[0]+'，再采白色 #'+result.ids[1]+'。':'任务 #'+result.id+' 已提交，执行情况见任务队列。')}
     await jobs();
   }catch(e){message(e.message,true)}finally{busy=false;update()}
 };

@@ -5,6 +5,15 @@ SINGLE = ("黑色","白色","银白色","红色","蓝色","银色","橙色","紫
           "棕色","绿色","黄色","咖啡色","香槟色","粉色","米色","多色")
 DUAL = tuple(c+"色/黑色" for c in ("米","红","灰","棕","白","紫"))
 OPTIONS = {"车身颜色": SINGLE+("其他",), "内饰颜色": SINGLE+DUAL+("其他",)}
+BOTH="黑色或白色"
+BODY_COLORS=("黑色","白色")
+# A slash separates exterior and interior. Only explicit colour alternatives
+# and the compact 黑白 phrasing are expanded into two body filters.
+_BOTH=re.compile(r"(?<!银)(?:外观(?:颜色)?|车身(?:颜色)?)?\s*"
+    r"(?:黑(?:色|的)?\s*(?:和|或者?|与|及|、|,|，|加|\+)\s*白(?:色|的)?"
+    r"|白(?:色|的)?\s*(?:和|或者?|与|及|、|,|，|加|\+)\s*黑(?:色|的)?"
+    r"|黑白|白黑|黑色白色|白色黑色)(?:两种颜色|两色|色)?(?:都可以|都行|均可|任选)?"
+    r"(?:外观|车身)?")
 FIELDS = {"车身颜色":"body", "内饰颜色":"interior"}
 _side = r"外观(?:颜色)?|车身(?:颜色)?|外色|内饰(?:颜色)?|内色|外|(?<![年万里以])内(?!年|的车)"
 _shade = "|".join((*DUAL,"其他",*(v[:-1]+"色?" for v in sorted(SINGLE,key=len,reverse=True))))
@@ -20,6 +29,15 @@ _pattern = re.compile(
 def extract(text):
     """Remove colour phrases before either local or model-based interpretation."""
     colors={}
+    def both(m):
+        if re.search(r"(?:内饰(?:颜色)?|内色|不要|排除|非|除了|不选|不含)\s*[:：]?\s*$",text[:m.start()]):
+            raise ValueError("黑白分两次采集仅适用于外观，请单独指定内饰颜色")
+        if re.match(r"\s*内饰(?![颜色:： ]*(?:"+_shade+"))",text[m.end():]):
+            raise ValueError("请分开指定外观和内饰颜色")
+        colors["车身颜色"]=BOTH
+        return " "
+    text=_BOTH.sub(both,text)
+
     def put(key,value):
         if value not in OPTIONS[key] or colors.get(key,value)!=value:
             raise ValueError(key+"不支持该组合，请只选一种颜色")
@@ -75,3 +93,16 @@ def detail_values(values):
                 if value in OPTIONS[key]:
                     found[FIELDS[key]].add(value)
     return {name:next(iter(v)) for name,v in found.items() if len(v)==1}
+
+
+def matches(row,field,wanted):
+    if field=="body" and wanted==BOTH:
+        return row.get(field) in BODY_COLORS
+    return row.get(field)==wanted
+
+
+def split(plan):
+    options=plan.get("options",{})
+    if options.get("车身颜色")!=BOTH:
+        return [plan]
+    return [dict(plan,options={**options,"车身颜色":color}) for color in BODY_COLORS]

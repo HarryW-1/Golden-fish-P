@@ -25,7 +25,10 @@ def scan(device, run, start, limit, expect, resume=None, *, verify=True,progress
         device.read_source="collect"
     page = device.read()
     if isinstance(run,Run):
-        device.read_colors=run.read_colors=bool(getattr(run,"read_colors",False) or (run.plan or {}).get("read_colors"))
+        # A phone colour filter labels the entire list. Never open details in this mode.
+        if vars(device).get("verified_colors"):
+            verify=False
+        device.read_colors=run.read_colors=bool(verify and getattr(run,"read_colors",False))
         device.detail_colors={}
     confirmed=vars(device).get("verified_chips",())
     if any(v not in page.filters and v not in confirmed for v in expect):

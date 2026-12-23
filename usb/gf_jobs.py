@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import time
 import uuid
+import gf_colors
 import gf_alerts
 import gf_sync
 import gf_availability as stock
@@ -197,7 +198,10 @@ class Queue:
                                     "SELECT 1 FROM gf_refresh WHERE run=? AND mode='delta'",(r["run"],)).fetchone())
         return rows
 
-    def add(self,serial,plan,minutes,*,full_days=4,retry_sec=30,retries=2,hold=False):
+    def add(self,serial,plan,minutes,**settings):
+        return self.enqueue(serial,plan,minutes,**settings)[0]
+
+    def enqueue(self,serial,plan,minutes,*,full_days=4,retry_sec=30,retries=2,hold=False):
         if (type(retry_sec)!=int or not 1<=retry_sec<=86400 or type(retries)!=int
                 or not 0<=retries<=20 or type(hold)!=bool):
             raise ValueError("重试间隔应为 1–86400 秒，重试次数应为 0–20 次")
@@ -207,16 +211,20 @@ class Queue:
             raise ValueError("请选择采集间隔")
         with closing(connect(self.path)) as db,db:
             db.execute("BEGIN IMMEDIATE")
-            raw=json.dumps(plan,ensure_ascii=False,sort_keys=True)
-            if db.execute("""SELECT 1 FROM collection_jobs WHERE serial=? AND plan=? AND
-                interval_min=? AND state IN ('queued','running','waiting','retry','stopping')""",
-                (serial,raw,minutes)).fetchone():
-                raise ValueError("这部手机已存在相同任务")
             if hold:
                 db.execute("INSERT OR IGNORE INTO queue_hold VALUES(?)",(serial,))
-            return db.execute("""INSERT INTO collection_jobs(serial,plan,interval_min,state,due,priority,
-                full_days,retry_sec,retries) VALUES(?,?,?,'queued',?,?,?,?,?)""",
-                (serial,raw,minutes,time.time(),self.tail(db),full_days,retry_sec,retries)).lastrowid
+            ids=[]
+            due=time.time()
+            for part in gf_colors.split(plan):
+                raw=json.dumps(part,ensure_ascii=False,sort_keys=True)
+                if db.execute("""SELECT 1 FROM collection_jobs WHERE serial=? AND plan=? AND
+                    interval_min=? AND state IN ('queued','running','waiting','retry','stopping')""",
+                    (serial,raw,minutes)).fetchone():
+                    raise ValueError("这部手机已存在相同任务，本次未加入新任务")
+                ids.append(db.execute("""INSERT INTO collection_jobs(serial,plan,interval_min,state,due,priority,
+                    full_days,retry_sec,retries) VALUES(?,?,?,'queued',?,?,?,?,?)""",
+                    (serial,raw,minutes,due,self.tail(db),full_days,retry_sec,retries)).lastrowid)
+            return ids
 
     def change(self,jid,action):
         if type(jid)!=int or action not in ("stop","resume","dismiss"):
@@ -373,7 +381,9 @@ class Queue:
             self.hold(args.get("serial"),action=="hold")
             return {"ok":True}
         if action=="strategy":
-            return gf_sync.preview(self.path,collection_plan(args.get("plan")),args.get("full_days",4))
+            parts=gf_colors.split(collection_plan(args.get("plan")))
+            previews=[gf_sync.preview(self.path,p,args.get("full_days",4)) for p in parts]
+            return previews[0] if len(parts)==1 else {"parts":previews}
         if action=="reuse":
             from gf_reuse import reuse
             return reuse(args.get("plan"),path=self.path)["reuse"]
@@ -388,16 +398,15 @@ class Queue:
                         if plan["options"].get(k,v)!=v:
                             raise ValueError(k+"与采集指令冲突，请核对")
                         plan["options"][k]=v
-                if args.get("read_colors"):
-                    plan["read_colors"]=args["read_colors"]
                 plan=collection_plan(plan)
             return {"plan":plan,"notice":"".join(notices),"policy":stock.policy(plan)}
         if action=="add":
             serial=args.get("serial")
             if serial not in phones():
                 raise ValueError("请选择在线且已授权的手机")
-            return {"id":self.add(serial,args.get("plan"),args.get("minutes"),
+            ids=self.enqueue(serial,args.get("plan"),args.get("minutes"),
                          retry_sec=args.get("retry_sec",30),retries=args.get("retries",2),
-                         full_days=args.get("full_days",4),hold=args.get("hold",False))}
+                         full_days=args.get("full_days",4),hold=args.get("hold",False))
+            return {"id":ids[0],"ids":ids}
         self.change(args.get("id"),action)
         return {"ok":True}

@@ -9,6 +9,7 @@ import gf_availability as stock
 from gf_device import Device, exclusive_phone
 from gf_form import CATEGORIES, Form, UNITS, query_text, ranges_for
 from gf_output import Run
+from gf_numbers import finish_numbers
 from gf_plan import DEFAULT_AGE
 from ui_probe import ROOT
 
@@ -132,6 +133,7 @@ def execute(query,ranges,choices,preview,limit,city="全国"):
         # Switch back to a separate, read-only session before scrolling.
         with device.reader(True):
             result=scan(device,run,start,limit,verified)
+        result+=finish_numbers(device,run)
         ok=not run.rejected
     except KeyboardInterrupt:
         result="用户中断，已保存已读数据"

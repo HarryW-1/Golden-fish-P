@@ -74,7 +74,9 @@ def validate(raw):
         raise ValueError("需要一个明确的车型")
     ranges,options=raw.get("ranges",{}),raw.get("options",{})
     if (not isinstance(ranges,dict) or any(not isinstance(v,(tuple,list)) for v in ranges.values())
-            or not isinstance(options,dict) or any(k not in CATEGORIES or v not in CATEGORIES[k] for k,v in options.items())):
+            or not isinstance(options,dict) or any(
+                (k not in CATEGORIES or v not in CATEGORIES[k]) and (k,v)!=("车身颜色",gf_colors.BOTH)
+                for k,v in options.items())):
         raise ValueError("高级筛选参数有误")
     if _MODEL_YEAR.search(q):
         raise ValueError("车型搜索词中仍有年款，请将车型和年款分开书写")
@@ -82,8 +84,7 @@ def validate(raw):
     if "read_colors" in raw:
         if type(raw["read_colors"])!=bool:
             raise ValueError("请核对详情颜色选项")
-        if raw["read_colors"]:
-            plan["read_colors"]=True
+        # Old queued requests are accepted but can no longer trigger detail sweeps.
     if "all_ages" in raw:
         if type(raw["all_ages"])!=bool:
             raise ValueError("不限车龄参数无效")

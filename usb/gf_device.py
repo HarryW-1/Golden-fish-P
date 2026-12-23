@@ -183,7 +183,7 @@ class Device:
         return data
 
     def read(self):
-        # The fast reader itself returns only visible com.jytche.app nodes.
+        # The fast reader itself returns only visible nodes from the target app.
         # Between gestures, reserve the costly dumpsys check for swipe(), where
         # it must always run, and for the beginning/end of the scan.
         guarded = self.adaptive and self.proc is not None
@@ -201,7 +201,10 @@ class Device:
             page = parse_page(hierarchy(raw))
             if not page:
                 changed += 1
-                if changed <= 3 and self.proc:
+                # A short colour-filtered list may lack a scroll area while its
+                # result count banner is visible. Wait without sending gestures.
+                retries=12 if self.filters is None and getattr(self,"verified_colors",None) else 3
+                if changed <= retries and self.proc:
                     self.check()
                     time.sleep(.15)
                     previous = None

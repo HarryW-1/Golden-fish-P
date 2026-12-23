@@ -262,10 +262,10 @@ def parse(q, cities, params):
     if len(q) > 120:
         raise ValueError("请将需求缩短到 120 字以内")
     text = unicodedata.normalize("NFKC", q).lower().strip()
+    text,colors=gf_colors.extract(text)
     text = re.sub(r"[,，、。!！?？]", " ", text)
     if re.search(r"不要|排除|除了|不含|或者|以上|至少|起步|大于|左右|附近|[<>]", text):
         raise ValueError("暂不支持排除、近似或多选条件。请用下方筛选栏设置范围。")
-    text,colors=gf_colors.extract(text)
     text=text.replace("全国"," ")
     filters, terms = gf_colors.fields(colors), []
 
@@ -324,7 +324,7 @@ def parse(q, cities, params):
         if key in LIMITS:
             limit(key, value)
         elif key in ("body","interior"):
-            if value not in gf_colors.OPTIONS["车身颜色" if key=="body" else "内饰颜色"]:
+            if (key,value)!=("body",gf_colors.BOTH) and value not in gf_colors.OPTIONS["车身颜色" if key=="body" else "内饰颜色"]:
                 raise ValueError("请选择支持的外观或内饰颜色")
             put(key,value)
         elif key == "city":
@@ -344,7 +344,7 @@ def parse(q, cities, params):
 
 def matches(row, f):
     for key in ("series", "badge", "city", "year", "model_year", "body", "interior"):
-        if key in f and row[key] != f[key]:
+        if key in f and not gf_colors.matches(row,key,f[key]):
             return False
     for key in LIMITS:
         if key in f:

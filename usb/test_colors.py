@@ -60,6 +60,78 @@ class Colors(TestCase):
         self.assertEqual(gf_finder.search("黑色",path=sample.path)["total"],0)
         self.assertEqual(gf_finder.search("黑色内饰",path=sample.path)["total"],1)
 
+    def test_black_white_queue(self):
+        from threading import Event
+        sample=test_reuse.Reuse()
+        sample.setUp()
+        self.addCleanup(sample.doCleanups)
+        queue=sample.queue
+        for phrase in ("黑白两色","黑的和白的","黑色或白色","白色、黑色","黑白都行"):
+            self.assertEqual(gf_finder.parse(phrase,[],{}),{"body":gf_colors.BOTH})
+            self.assertEqual(gf_plan.parse("途岳 "+phrase)["options"],{"车身颜色":gf_colors.BOTH})
+        request=dict(action="preview",text="全国途岳 2年内 黑白两色",interior="黑色",read_colors=True)
+        plan=queue.handle(request)["plan"]
+        self.assertNotIn("read_colors",plan)
+        self.assertEqual(len(queue.handle(dict(action="strategy",plan=plan))["parts"]),2)
+        received=[]
+        def runner(serial,part,stop,progress,path):
+            received.append(part)
+            return "ok"
+        queue.runner=runner
+        with patch("gf_jobs.phones",return_value=["demo"]):
+            result=queue.handle(dict(action="add",serial="demo",plan=plan,minutes=0))
+        self.assertEqual(len(result["ids"]),2)
+        for jid in result["ids"]:
+            job=queue.claim()
+            self.assertEqual(job[0],jid)
+            self.assertIsNone(queue.claim())
+            queue.work(*job,Event())
+        self.assertIsNone(queue.claim())
+        self.assertEqual(received,gf_colors.split(plan))
+        self.assertEqual([p["options"]["车身颜色"] for p in received],["黑色","白色"])
+        for p in received:
+            self.assertEqual(p["options"]["内饰颜色"],"黑色")
+            self.assertEqual(p["ranges"]["车龄"],("0","2"))
+        queue.add("demo",received[1],0)
+        with self.assertRaises(ValueError):
+            queue.enqueue("demo",plan,0,hold=True)
+        self.assertEqual(len(queue.rows()),3)
+        self.assertEqual(queue.claim()[2],received[1])
+
+    def test_colour_filter_never_opens_details(self):
+        from collect import scan
+        from gf_output import Run
+        from tempfile import TemporaryDirectory
+        from test_identity import pair
+        with TemporaryDirectory() as tmp:
+            run=Run(tmp)
+            phone=Mock()
+            phone.verified_colors={"body":"黑色"}
+            phone.verified_chips=("途岳","黑色")
+            phone.full_chips=("途岳","车身颜色=黑色")
+            phone.read.return_value=replace(pair(),filters=("全国","排序","品牌","价格","筛选","途岳","重置"))
+            with patch("gf_identity.open_card") as opened,patch("collect.time.sleep"):
+                scan(phone,run,0,3,["黑色"])
+            opened.assert_not_called()
+            self.assertEqual(len(run.items),2)
+            for c in run.items.values():
+                self.assertEqual((c.body,c.interior),("黑色",""))
+                self.assertIn("核编号",c.review)
+            run.finish("已到底")
+
+    def test_black_white_finder(self):
+        sample=test_reuse.Reuse()
+        sample.setUp()
+        self.addCleanup(sample.doCleanups)
+        sample.batch([replace(sample.a,body="黑色")],chips=("车身颜色=黑色",))
+        sample.batch([replace(sample.b,body="白色")],chips=("车身颜色=白色",))
+        result=sample.query("全国奥迪A6L 黑白两色")
+        self.assertTrue(result["reuse"]["covered"])
+        self.assertEqual(result["total"],2)
+        self.assertEqual(gf_finder.search("黑色或者白色",path=sample.path)["total"],2)
+        self.assertEqual(gf_finder.search("黑色",path=sample.path)["total"],1)
+        self.assertEqual(gf_finder.search("白外黑内",path=sample.path)["total"],0)
+
     def test_detail_pair(self):
         label=((618,2045,820,2116),"车身|内饰",False)
         for v in ("白色|黑色","白色/黑色","白色／黑色","白色 ｜ 黑色"):
@@ -99,7 +171,7 @@ class Colors(TestCase):
         sample.batch([a],chips=("车身颜色=白色","内饰颜色=黑色"))
         args=dict(action="preview",text="全国奥迪A6L",body="白色",interior="黑色",read_colors=True)
         plan=sample.queue.handle(args)["plan"]
-        self.assertTrue(plan["read_colors"])
+        self.assertNotIn("read_colors",plan)
         with self.assertRaises(ValueError):
             sample.queue.handle(dict(args,text="奥迪A6L 黑外白内"))
         sample.batch([replace(sample.a,price=27),sample.b])

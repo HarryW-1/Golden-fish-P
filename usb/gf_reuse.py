@@ -88,7 +88,7 @@ def match(row,source,p,bounds):
         return False
     if p["city"] and p["city"]!="全国" and p["city"]!=row["city"]:
         return False
-    if any(row[k]!=v for k,v in gf_colors.fields(p["options"]).items()):
+    if any(not gf_colors.matches(row,k,v) for k,v in gf_colors.fields(p["options"]).items()):
         return False
     for kind,limits in bounds.items():
         if kind=="车龄":
@@ -127,11 +127,14 @@ def reuse(plan,*,path=DB,sort="rank",q="",**params):
     # Legacy cards have no reliable body/interior colour or vehicle category.
     # Never silently drop a condition that cannot be verified.
     blocked=bool(p["options"].keys()-gf_colors.OPTIONS.keys())
-    covering=next((r for r in runs if not blocked and covers(sources[r["run"]],p,bounds)),None)
+    parts=gf_colors.split(p)
+    coverage=[next((r for r in runs if not blocked and covers(sources[r["run"]],part,bounds)),None)
+              for part in parts]
+    covering=min(coverage,key=lambda r:r["run"]) if all(coverage) else None
     candidates=[] if blocked else [r for r in rows if match(r,sources[r["run"]],p,bounds)]
     used={r["run"] for r in candidates}
     evidence=[{k:r[k] for k in ("run","filters","warning","incremental")}
-              for r in runs if r["run"] in used or r is covering]
+              for r in runs if r["run"] in used or r in coverage]
     cities=sorted({r["city"] for r in candidates if r["city"]})
     result=select(candidates,evidence,cities,parse(q,cities,params),sort)
     levels=Counter(r["age_level"] for r in result["rows"])
@@ -146,7 +149,7 @@ def reuse(plan,*,path=DB,sort="rank",q="",**params):
     if not blocked and not candidates:
         notice+=" 库内无匹配，不能据此判断平台无车。"
     result["reuse"]=dict(label=describe_plan(p),covered=bool(covering),notice=notice,
-        source=covering["filters"] if covering else "",batch=covering["run"] if covering else "",
+        source=" + ".join(r["filters"] for r in coverage) if covering else "",batch=covering["run"] if covering else "",
         latest=max((r["verified_at"] for r in result["rows"]),default=""),
         total=result["total"],recent=levels["recent"],old=levels["old"],review=result["review"])
     return result
