@@ -12,7 +12,7 @@ from gf_device import Device, exclusive_phone
 from gf_finder import DB, describe, SERIES, compact
 from gf_form import Form, ranges_for, query_text, COUNT
 from gf_identity import signature, fits, open_card, back, reverse_visit
-from gf_sightings import card_candidates, timing, follow_time, connect
+from gf_sightings import card_candidates, timing, follow_time, connect, publication_order
 from dataclasses import replace
 from listings import Listing
 from ui_probe import hierarchy
@@ -52,7 +52,8 @@ def lookup(args,path=DB,*,with_sort=False):
                 ids.extend(v for v, in db.execute("SELECT code FROM phone_candidates WHERE run=? AND fingerprint=?",
                                                  (args["run"],args["id"])))
             code,stamp=follow_time(timing(db),code,ids,car.timestamp)
-            car=replace(car,timestamp=stamp)
+            if not publication_order(row[1]):
+                car=replace(car,timestamp=stamp)
     desc=describe(record,args["run"],0,args["id"],row[1])
     # Prefer the original model chip, including models outside the built-in series.
     chips=row[1].partition("筛选 ")[2].split()
@@ -63,7 +64,7 @@ def lookup(args,path=DB,*,with_sort=False):
         raise ValueError("原记录缺少可核实的车型或年款")
     found=car,query_text(query),code
     if with_sort:
-        order=next((t for t in row[1].split() if t in SORT_NAMES),None)
+        order="最新发布" if publication_order(row[1]) else next((t for t in row[1].split() if t in SORT_NAMES),None)
         if not order:
             raise ValueError("原采集排序不明，无法核对列表时间")
         return *found,order

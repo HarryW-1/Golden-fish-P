@@ -13,7 +13,7 @@ from statistics import median
 import unicodedata
 
 from gf_output import columns
-from gf_sightings import card_candidates, timing, follow_time
+from gf_sightings import card_candidates, timing, follow_time, publication_order
 from gf_availability import exists
 
 
@@ -160,7 +160,10 @@ def inventory(path=DB, scope="latest", *, include_headers=False):
                    FROM observations o LEFT JOIN gf_stock_links l ON l.run=o.run AND l.fingerprint=o.fingerprint
                    LEFT JOIN gf_stock s ON s.id=l.stock"""
         deltas={}
+        national=set()
+        verified_full=set()
         if exists(db,"gf_refresh"):
+            verified_full={r[0] for r in db.execute("SELECT run FROM gf_refresh WHERE mode='full'")}
             deltas=dict(db.execute("""SELECT g.run,EXISTS(SELECT 1 FROM gf_refresh f
                 WHERE f.scope=g.scope AND f.mode='full' AND f.run>g.base)
                 FROM gf_refresh g WHERE g.mode='delta'"""))
@@ -173,7 +176,15 @@ def inventory(path=DB, scope="latest", *, include_headers=False):
                 continue
             # A repeat search sorted by publish time covers the same list as default order.
             group=filters.replace(" 最新发布 "," 排序 ",1)
-            older=scope=="latest" and (bool(deltas.get(run)) if inc else group in seen)
+            # A verified national scan supersedes older regional snapshots of
+            # exactly the same filters. Never infer a delisting from this view.
+            region,_,conditions=group.partition(" ")
+            if inc and run in deltas:
+                conditions=conditions.replace(" 新到 重置"," 重置")
+            older=scope=="latest" and (conditions in national or
+                   (bool(deltas.get(run)) if inc else group in seen))
+            if region=="全国" and run in verified_full and " 最新发布 " in filters:
+                national.add(conditions)
             if (older or wanted) and run not in revisit:
                 continue
             if not inc:
@@ -211,7 +222,9 @@ def inventory(path=DB, scope="latest", *, include_headers=False):
                 if not item["code"]:
                     item["candidates"]=list(dict.fromkeys(links.get((run,key),[])+observed.get(key,[])))
                 _,effective=follow_time(times,item["code"],item["candidates"],item["time"])
-                if effective!=item["time"]:
+                if effective!=item["time"] and publication_order(filters):
+                    item["updated_at"]=effective
+                elif effective!=item["time"]:
                     item["published_at"]=item["time"]
                     item["time"]=effective
                 rows.append(item)

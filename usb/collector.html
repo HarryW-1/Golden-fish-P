@@ -32,7 +32,7 @@
 <option value="2">智能采集 · 每 2 天全量</option>
 <option value="6">智能采集 · 每 6 天全量</option>
 <option value="0">每次全量</option></select>
-<p class="note">同一范围首次采全量。周期内按最新发布比对最近 8 台，命中任一台即停。到期后下次执行重新采全量。</p></div>
+<p class="note">默认全国，指定城市时按指令切换。首次和到期时按最新发布采全量。距上次可靠采集开始不足 23.5 小时，读完「新到」列表。间隔更久时，全国按最新发布比对最近 8 台，指定城市读到底。</p></div>
 <label for="interval">执行频率</label><select id="interval"><option value="0">只执行一次</option><option value="15">每 15 分钟</option><option value="30">每 30 分钟</option><option value="60" selected>每小时</option><option value="120">每 2 小时</option><option value="240">每 4 小时</option><option value="720">每 12 小时</option><option value="1440">每天</option></select>
 <details id="retrySettings"><summary id="retryTitle">失败重试 · 每 30 秒，最多 2 次</summary>
 <div class="split"><label>间隔（秒）<input id="retrySec" type="number" value="30" min="1" max="86400" required></label>

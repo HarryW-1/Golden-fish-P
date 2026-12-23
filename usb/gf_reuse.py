@@ -24,7 +24,7 @@ def source_info(run):
     if (run["incremental"] and not run.get("model_delta")) or "筛选" not in header or "重置" not in header:
         return source
     chips=header[header.index("筛选")+1:header.index("重置")]
-    if not chips or "新到" in chips:
+    if not chips or ("新到" in chips and not run.get("model_delta")):
         source["mixed"]=True
         return source
     source["query"]=compact(chips[0])
@@ -40,6 +40,8 @@ def source_info(run):
         except ValueError:
             source["eligible"]=False
     for label in chips[1:]:
+        if label=="新到" and run.get("model_delta"):
+            continue
         label=compact(label)
         m=re.fullmatch(r"(?:(\d+(?:\.\d+)?)[-~至–])?(\d+(?:\.\d+)?)(万公里|万元?|年|t/l|t|l)(以下|以内)?",label)
         if not m or not (m[1] or m[4]):
@@ -127,7 +129,7 @@ def reuse(plan,*,path=DB,sort="rank",q="",**params):
     if blocked:
         notice="本地无法可靠核实"+"、".join(p["options"])+"，请用手机按原条件采集。"
     elif not p["city"]:
-        notice="未指定城市，本地列出各地匹配记录。手机采集仍使用当前城市。"
+        notice="未指定城市，本地列出各地匹配记录。手机采集默认全国。"
     elif not covering:
         notice="没有覆盖全部条件的批次，仅列出库内可核实的记录。"
     else:

@@ -60,8 +60,8 @@ async function strategy(){
     const r=await api({action:'strategy',plan,full_days:+$('fullDays').value});
     if(v!==strategyVersion)return;
     const last=r.base?' · 上次全量 '+r.base.slice(4,6)+'/'+r.base.slice(6,8)+' '+r.base.slice(9,11)+':'+r.base.slice(11,13):'';
-    el.innerHTML='<b>'+({full:'预计全量',delta:'预计增量',pending:'待核对城市'})[r.mode]+last+'</b><p>'+safe(r.reason)+'。执行时重新判断。</p>';
-    $('policy').textContent=r.mode==='full'?policy:'仅核实出现的车源。增量未命中会继续读到底，符合全量核验条件后才计缺失。';
+    el.innerHTML='<b>'+({full:'预计全量',delta:'预计增量 · 最新发布',arrivals:'预计增量 · 新到'})[r.mode]+last+'</b><p>'+safe(r.reason)+'。执行时重新判断。</p>';
+    $('policy').textContent=r.mode==='full'?policy:r.mode==='arrivals'?'新到增量只核实出现的车源，不累计缺失，不延长全量周期。':'仅核实出现的车源。增量未命中会继续读到底，符合全量核验条件后才计缺失。';
   }catch(e){if(v===strategyVersion)el.textContent='暂时读不到历史记录，执行时会重新核对。'}
 }
 let policy='';
@@ -141,7 +141,7 @@ const queued=j=>j.state==='queued';
 const active=j=>['queued','waiting','running','retry','stopping'].includes(j.state);
 function render(j,position,peers){
   const actual=j.phone_chips?.length?'<p>手机筛选栏 · '+safe(j.phone_chips.join(' · '))+'</p>':'';
-  const warning=j.phone_chips?.includes('新到')?'<p class="error">此批次额外限制了「新到」，结果不完整，请重新执行。</p>':'';
+  const warning=j.phone_chips?.includes('新到')&&!j.tagged_delta?'<p class="error">此批次额外限制了「新到」，结果不完整，请重新执行。</p>':'';
   const due=j.due&&['waiting','retry'].includes(j.state)?' · '+(j.state==='retry'?'重试 ':'下轮 ')+new Date(j.due*1000).toLocaleString('zh-CN',{hour12:false}):'';
   const act=(k,s,other='')=>'<button data-id="'+j.id+'" data-act="'+k+'" '+other+'>'+s+'</button>';
   const buttons=j.state==='stopping'?'':active(j)?act('stop',j.state==='running'?'停止任务':'暂停'):act('resume',j.state==='paused'?'恢复':'重新执行')+act('dismiss','移除');

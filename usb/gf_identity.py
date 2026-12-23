@@ -101,14 +101,20 @@ def title_point(root, page, i):
 def open_card(device,page,i):
     # Fast scrolling admits small residual motion. Wait until the same rows
     # are stationary using a stricter threshold before any title tap.
-    if device.proc:
-        time.sleep(.30)
-        stationary=device.read()
-        if stationary.keys != page.keys or stationary.filters != page.filters:
-            raise RuntimeError("车源顺序改变，未点击")
-        page=stationary
-    device.check()
-    x,y = title_point(hierarchy(device.snapshot()),page,i)
+    for attempt in range(4):
+        if device.proc:
+            time.sleep(.30)
+            stationary=device.read()
+            if stationary.keys != page.keys or stationary.filters != page.filters:
+                raise RuntimeError("车源顺序改变，未点击")
+            page=stationary
+        device.check()
+        root=hierarchy(device.snapshot())
+        if not device.proc or unchanged(page,parse_page(root)):
+            break
+    else:
+        raise RuntimeError("车源位置持续变化，未点击")
+    x,y = title_point(root,page,i)
     device.adb.run("shell","input","tap",str(x),str(y))
     time.sleep(.45)
     car=page.cars[i]
@@ -163,6 +169,16 @@ def reverse_visit(device, page, cars, indices, limit):
             break
         device.swipe(page,-.40,610)
         new = device.read()
+        if device.proc and any(keys[i] in new.keys for i in pending):
+            # A clipped edge row can disappear when the fling finishes. Recompute
+            # overlap from the settled view before assigning indices or tapping.
+            for _settle in range(6):
+                time.sleep(.4)
+                previous,new=new,device.read()
+                if unchanged(previous,new):
+                    break
+            else:
+                raise RuntimeError("回查时列表没有停稳，未点击")
         common = overlap(new.keys,page.keys)
         if not common:
             raise RuntimeError("回查时列表不连续，未绑定编号")

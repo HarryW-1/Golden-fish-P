@@ -101,6 +101,8 @@ DEFAULT_AGE=("0","7")
 def collection_plan(raw):
     """Resolve the phone scope before preview, scheduling and execution."""
     plan=validate(raw)
+    if plan["kind"]=="search" and not plan["city"]:
+        plan["city"]="全国"
     if (plan["kind"]=="search" and not plan.get("all_ages") and not plan.get("model_year")
             and not {"车龄","上牌年份"}.intersection(plan["ranges"])):
         plan["ranges"]["车龄"]=DEFAULT_AGE
@@ -179,6 +181,13 @@ def parse(text,model="",*,notices=None):
         raise ValueError("仅接受车源采集条件，请勿输入联系方式或其他操作")
     clean,n=re.subn(r"不限车龄|车龄不限|不限制车龄|全部车龄|所有车龄", " ",text)
     plan=_parse(clean.strip(),model,notices)
+    if model and plan["kind"]=="search":
+        if "全国" in clean:
+            plan["city"]="全国"
+        elif plan["city"] and plan["city"] not in clean:
+            plan["city"]=""
+            if notices is not None:
+                notices.append("已移除指令中未出现的城市，默认按全国采集，请核对地区。")
     if n:
         if plan["kind"]!="search":
             raise ValueError("只有按车型采集支持指定车龄")

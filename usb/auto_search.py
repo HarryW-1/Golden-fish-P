@@ -17,7 +17,8 @@ CHOICES = {"color":"车身颜色","interior":"内饰颜色","type":"车辆类型
 
 
 def parse_args():
-    parser=argparse.ArgumentParser(description="GF 中文车型搜索与高级筛选。每次从空白条件开始，保留当前城市。")
+    parser=argparse.ArgumentParser(description="GF 中文车型搜索与高级筛选。默认全国，按最新发布排序。")
+    parser.add_argument("--city",default="全国",help="车源地区，默认全国")
     parser.add_argument("--query",help="精确车型，例如 宝马5系")
     for arg,k in RANGES.items():
         parser.add_argument("--"+arg,nargs=2,metavar=("下限","上限"),help=k+"（"+UNITS[k]+"）")
@@ -37,7 +38,7 @@ def parse_args():
             parser.error("命令行指定筛选条件时请同时指定 --query")
         print("\n  GF  /  自动搜索\n")
         print("请将手机停在找车首页或搜索结果列表。")
-        print("将替换当前列表筛选，保留城市。留空跳过可选项。")
+        print(f"将切换到{args.city}、最新发布，替换当前列表筛选。留空跳过可选项。")
         print("采集遇同参数记录会打开普通车源详情核号，再返回。不会点击联系或交易。")
         args.query=query_text(input("\n车型关键词（如 宝马5系）  "))
         print("\n数字用空格分隔，例如 0 5 表示最小 0、最大 5。")
@@ -74,7 +75,7 @@ def parse_args():
         if action not in ("A","P"):
             raise SystemExit(0)
         args.preview=action=="P"
-    return query_text(args.query),ranges_for(raw),choices,args.preview,args.limit
+    return query_text(args.query),ranges_for(raw),choices,args.preview,args.limit,args.city
 
 
 def audit(cars,ranges):
@@ -91,14 +92,19 @@ def audit(cars,ranges):
 
 
 @exclusive_phone
-def execute(query,ranges,choices,preview,limit):
+def execute(query,ranges,choices,preview,limit,city="全国"):
     started=time.time_ns()
     start=time.monotonic()
     device=Device(adaptive=True)
     print("即将替换当前列表条件，搜索",query,flush=True)
     with device.reader(True,form=True):
         form=Form(device)
+        form.city(city)
+        form.expected_city=city
         verified,total=form.apply(query,ranges,choices)
+        if total!=0:
+            form.sort_by("最新发布")
+            verified.append("最新发布")
         plan=dict(kind="search",query=query,ranges=ranges,options=choices,city=form.result_city)
         verified.append(form.result_city)
     elapsed=time.monotonic()-start

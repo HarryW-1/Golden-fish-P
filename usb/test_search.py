@@ -25,6 +25,19 @@ class SearchTests(unittest.TestCase):
         return row
 
     @patch("gf_form.time.sleep")
+    def test_scroll_to_vehicle_tags(self,_):
+        f=Form(Mock())
+        before=[control("高级筛选")]+[control(t,f"[0,{i*120}][240,{i*120+120}]")
+                                   for i,t in enumerate(("车龄","里程","价格"),2)]
+        after=[control("高级筛选"),control("车源标签","[0,350][240,480]"),
+               control("车源标签","[280,360][490,440]"),control("新到","[280,470][500,560]")]
+        f.read=Mock(side_effect=[before,after,after,after,after])
+        f.select("车源标签","新到")
+        calls=f.device.adb.run.call_args_list
+        self.assertEqual(calls[0].args[2:7],("swipe","120","540","120","300"))
+        self.assertEqual(calls[-1].args[2:],("tap","390","515"))
+
+    @patch("gf_form.time.sleep")
     def test_inherited_feed_filter(self,_):
         device=Mock()
         f=Form(device)
@@ -66,7 +79,8 @@ class SearchTests(unittest.TestCase):
     @patch("sys.argv",["auto_search.py"])
     @patch("builtins.input",side_effect=["宝马5系","5","26 28","1","","","","","","A"])
     def test_wizard(self, _):
-        query,ranges,choices,preview,limit=parse_args()
+        query,ranges,choices,preview,limit,city=parse_args()
+        self.assertEqual(city,"全国")
         self.assertEqual(query,"宝马5系")
         self.assertEqual(ranges,{"车龄":("0","5"),"价格":("26","28"),"里程":("0","1")})
         self.assertFalse(choices or preview or limit)

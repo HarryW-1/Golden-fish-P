@@ -30,28 +30,37 @@ def execute(serial,plan,stop,update,db_path,*,full_days=4,set_mode=None):
         feed=plan["kind"]=="feed"
         total=None
         boundary=None
+        arrivals=False
         if not feed:
+            decision=gf_sync.choose(db_path,plan,full_days)
+            arrivals=decision.mode=="arrivals"
             with device.reader(True,form=True):
                 form=Form(device)
-                if plan["city"]:
-                    form.city(plan["city"])
-                    form.expected_city=plan["city"]
-                form.sort_by("排序")
-                verified,total=form.apply(plan["query"],plan["ranges"],plan["options"])
-                if not plan["city"]:
-                    plan["city"]=form.result_city
-                if plan["city"]:
-                    verified.append(plan["city"])
-                base,cars,_=gf_sync.choose(db_path,plan,full_days)
-                if cars and total!=0:
+                form.city(plan["city"])
+                form.expected_city=plan["city"]
+                args=(plan["query"],plan["ranges"],plan["options"])
+                if arrivals:
+                    # Remove any inherited sorting. The tag supplies its own order.
+                    form.sort_by("排序")
+                    verified,total=form.apply(*args,arrivals=True)
+                    if "新到" not in verified:
+                        raise RuntimeError("未核实新到标签，已停止增量采集")
+                else:
+                    verified,total=form.apply(*args)
+                verified.append(plan["city"])
+                if total!=0 and not arrivals:
                     form.sort_by("最新发布")
-                    boundary=gf_sync.Boundary(cars)
+                    verified.append("最新发布")
+                if decision.cars and total!=0:
+                    boundary=gf_sync.Boundary(decision.cars)
             if total==0:
                 device.check()
+                if arrivals:
+                    return "新到增量 0 条，保留上次可靠采集时间，未累计缺失"
                 return "平台明确返回 0 条，未替换旧批次。"+stock.zero(db_path,plan,started)
         run=Run(db_path.parent)
         run.plan,run.expected,run.started=plan,total,started
-        status="增量未完成" if feed or boundary else "未完成"
+        status="增量未完成" if feed or boundary or arrivals else "未完成"
         bounds=plan.get("model_year")
         screens=0
         def progress(count,n):
@@ -60,7 +69,8 @@ def execute(serial,plan,stop,update,db_path,*,full_days=4,set_mode=None):
             update(run.id,count,n)
         try:
             if set_mode:
-                set_mode("全国新到" if feed else f"增量比对 · 最近 {len(cars)} 台" if boundary else "全量采集")
+                set_mode("全国新到" if feed else "新到增量" if arrivals else
+                         f"增量比对 · 最近 {len(boundary.keys)} 台" if boundary else "全量采集")
             progress(0,0)
             with device.reader(True,form=feed):
                 if feed:
@@ -69,12 +79,17 @@ def execute(serial,plan,stop,update,db_path,*,full_days=4,set_mode=None):
                     result=scan(device,run,start,max(300,(total or 0)+10),verified,progress=progress,
                                 model_year=bounds,boundary=boundary)
                     if boundary and boundary.hit:
-                        run.delta_base=base
+                        run.delta_base=decision.base
                     from auto_search import audit
                     if audit(run.items.values(),plan["ranges"]):
                         raise RuntimeError("发现范围外数据，请核对筛选")
                     if not run.delta_base and total is not None and len(run.items)+run.merged!=total:
                         raise RuntimeError("数量不一致，保留部分结果供核对")
+                    if arrivals:
+                        if total is None or run.rejected:
+                            raise RuntimeError("新到增量未通过数量或解析核验，保留上次采集时间")
+                        run.delta_base=decision.base
+                        result="增量完成，新到标签"+result
             if bounds:
                 scanned=len(run.items)+run.merged
                 run.keep_model_year(bounds)
@@ -174,6 +189,9 @@ class Queue:
                         header=json.loads(saved[0])
                         if "筛选" in header and "重置" in header:
                             r["phone_chips"]=header[header.index("筛选")+1:header.index("重置")]
+                            if "新到" in r["phone_chips"]:
+                                r["tagged_delta"]=r["message"]=="新到增量" or bool(db.execute(
+                                    "SELECT 1 FROM gf_refresh WHERE run=? AND mode='delta'",(r["run"],)).fetchone())
         return rows
 
     def add(self,serial,plan,minutes,*,full_days=4,retry_sec=30,retries=2,hold=False):

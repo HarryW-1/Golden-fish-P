@@ -68,12 +68,18 @@ def scan(device, run, start, limit, expect, resume=None, *, verify=True,progress
                         run.reconcile(targets,found)
                     status+=f"，同参数核号 {len(found)}/{len(targets)}，同号合并 {len(cars)-len(run.items)} 条"
             return status
-        if stalls >= 2:
+        if stalls >= 5:
             raise RuntimeError("连续滑动无变化，未检测到底部提示")
         if number == limit:
             raise RuntimeError("达到设定屏数上限")
         if stalls:
-            time.sleep(.8)
+            # Pagination can pause on a full screen with a clipped next row.
+            # Re-read after loading and verify overlap before another gesture.
+            time.sleep(min(4,.8*2**(stalls-1)))
+            fresh=device.read()
+            if fresh.bottom or not same_view(page,fresh):
+                previous,page=page,fresh
+                continue
         previous = page
         if page.static:
             time.sleep(.4)

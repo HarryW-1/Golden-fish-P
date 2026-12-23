@@ -121,6 +121,20 @@ class Cases(unittest.TestCase):
         save(self.db,"99999999",c,"locate",(original,future))
         self.assertEqual(inventory(self.db)[0][0]["time"],original)
 
+    def test_publication_time_for_lookup(self):
+        c=replace(pair().cars[0],code="12345678")
+        later="2026-12-23 10:30:42"
+        for order,extra in (("最新发布",()),("排序",("新到",))):
+            run=Run(self.folder)
+            header=("全国",order,"品牌","价格","筛选","宝马5系",*extra,"重置")
+            run.record(replace(pair(),cars=[c],filters=header),1,0,0)
+            run.finish("增量完成" if extra else "已到底")
+            save(self.db,c.code,c,"collect",(c.timestamp,later))
+            row=inventory(self.db)[0][0]
+            self.assertEqual((row["time"],row["updated_at"]),(c.timestamp,later))
+            target,_,_,sort=lookup(dict(id=row["id"],run=row["run"]),self.db,with_sort=True)
+            self.assertEqual((target.timestamp,sort),(c.timestamp,"最新发布"))
+
     def test_two_phones(self):
         barrier=threading.Barrier(2,timeout=6)
         release=threading.Event()

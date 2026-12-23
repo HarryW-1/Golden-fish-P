@@ -11,6 +11,8 @@ from gf_plan import collection_plan, parse
 
 class Defaults(TestCase):
     def test_automatic(self):
+        self.assertEqual(parse("两年以内的奥迪A6L")["city"],"全国")
+        self.assertEqual(parse("杭州奥迪A6L，2年内")["city"],"杭州")
         self.assertEqual(parse("全国宝马5系")["ranges"],{"车龄":("0","7")})
         self.assertEqual(parse("杭州宝马5系，价格26到28万")["ranges"],
                          {"车龄":("0","7"),"价格":("26","28")})

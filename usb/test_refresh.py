@@ -15,7 +15,7 @@ from gf_finder import inventory,search
 from gf_jobs import Queue,execute
 from gf_output import Run
 from gf_plan import parse
-from gf_sync import Boundary,choose,preview
+from gf_sync import ARRIVAL_WINDOW,Boundary,choose,preview
 from test_identity import pair
 
 
@@ -30,8 +30,9 @@ class Refresh(TestCase):
         self.cars=[replace(self.page.cars[0],km=1000+i,timestamp=f"2026-12-21 09:01:{i:02d}",
                           info=f"2026-12-21 09:01:{i:02d}") for i in range(12)]
 
-    def save(self,cars,base=None,total=None):
+    def save(self,cars,base=None,total=None,age=0):
         run=Run(self.path.parent)
+        run.started-=int(age*1e9)
         run.plan=self.plan
         run.expected=len(cars) if total is None else total
         run.delta_base=base
@@ -42,10 +43,13 @@ class Refresh(TestCase):
     def test_scope_and_clock(self):
         self.assertEqual(preview(self.path,self.plan,4)["mode"],"full")
         base=self.save(self.cars[:10])
-        stamp=datetime.strptime(base,"%Y%m%d_%H%M%S_%f").timestamp()
-        self.assertEqual(choose(self.path,self.plan,4)[1],self.cars[9:1:-1])
+        with closing(sqlite3.connect(self.path)) as db:
+            stamp=db.execute("SELECT started_ns FROM gf_refresh_start WHERE run=?",(base,)).fetchone()[0]/1e9
+        self.assertEqual(choose(self.path,self.plan,4,stamp+ARRIVAL_WINDOW-.1).mode,"arrivals")
+        self.assertEqual(choose(self.path,self.plan,4,stamp+ARRIVAL_WINDOW).mode,"delta")
+        self.assertEqual(choose(self.path,self.plan,4,stamp+86400).cars,self.cars[9:1:-1])
         self.save(self.cars[9:],base)
-        self.assertEqual(choose(self.path,self.plan,4)[1],self.cars[11:3:-1])
+        self.assertEqual(choose(self.path,self.plan,4,stamp+86400).cars,self.cars[11:3:-1])
         for query in ("杭州宝马5系","全国宝马5系，1年内","全国宝马5系 2025款","全国奔驰C级"):
             self.assertEqual(preview(self.path,parse(query),4)["mode"],"full")
         self.assertFalse(choose(self.path,self.plan,0)[1])
@@ -55,8 +59,56 @@ class Refresh(TestCase):
     def test_partial_and_small_batches(self):
         self.save(self.cars[:3],total=7)
         self.assertFalse(choose(self.path,self.plan,4)[1])
-        self.save(self.cars[:3])
+        self.save(self.cars[:3],age=86400)
         self.assertEqual(len(choose(self.path,self.plan,4)[1]),3)
+
+    def test_tagged_result_and_zero_never_replace_full(self):
+        base=self.save(self.cars[:10])
+        with patch("gf_jobs.phone_session"),patch("gf_jobs.Form") as form,patch("gf_jobs.Device") as device:
+            chips=("全国","排序","品牌","价格","筛选","宝马5系","新到","重置")
+            form.return_value.apply.return_value=(["宝马5系","新到"],2)
+            device.return_value.read.return_value=replace(self.page,cars=self.cars[11:9:-1],filters=chips)
+            msg=execute("A",self.plan,Event(),Mock(),self.path)
+            self.assertIn("新到标签",msg)
+            form.return_value.sort_by.assert_called_once_with("排序")
+            self.assertTrue(form.return_value.apply.call_args.kwargs["arrivals"])
+            form.return_value.apply.return_value=(["宝马5系","新到"],0)
+            with patch("gf_jobs.stock.zero") as zero:
+                self.assertIn("未累计缺失",execute("A",self.plan,Event(),Mock(),self.path))
+                zero.assert_not_called()
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT max(misses) FROM gf_stock").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT base FROM gf_refresh WHERE mode='delta'").fetchone()[0],base)
+        self.assertEqual(choose(self.path,self.plan,4).base,base)
+
+    def test_bad_tag_count_and_default_sort(self):
+        latest=self.page
+        self.page=replace(latest,filters=tuple("排序" if k=="最新发布" else k for k in latest.filters))
+        self.save(self.cars[:10])
+        self.assertEqual(choose(self.path,self.plan,4).mode,"full")
+        self.page=latest
+        self.save(self.cars[:10])
+        with patch("gf_jobs.phone_session"),patch("gf_jobs.Form") as form,patch("gf_jobs.Device") as device:
+            chips=("全国","排序","品牌","价格","筛选","宝马5系","新到","重置")
+            form.return_value.apply.return_value=(["宝马5系","新到"],3)
+            device.return_value.read.return_value=replace(self.page,cars=self.cars[11:9:-1],filters=chips)
+            with self.assertRaisesRegex(RuntimeError,"数量不一致"):
+                execute("A",self.plan,Event(),Mock(),self.path)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertFalse(db.execute("SELECT 1 FROM gf_refresh WHERE mode='delta'").fetchone())
+
+    def test_national_supersedes_only_same_regional_scope(self):
+        latest=self.page
+        national,self.plan=self.plan,None
+        self.page=replace(latest,filters=("杭州","排序","品牌","价格","筛选","宝马5系","重置"))
+        old=self.save([replace(self.cars[0],timestamp="2026-12-21 10:00:00")])
+        self.page=replace(latest,filters=("杭州","排序","品牌","价格","筛选","宝马5系","0-1年","重置"))
+        narrow=self.save([self.cars[2]])
+        self.page=latest
+        self.plan=national
+        new=self.save([self.cars[0]])
+        self.assertEqual({x["run"] for x in inventory(self.path)[1]},{narrow,new})
+        self.assertIn(old,{x["run"] for x in inventory(self.path,"history")[1]})
 
     def test_exact(self):
         c=self.cars[0]
@@ -70,7 +122,7 @@ class Refresh(TestCase):
             Boundary([c]).check(pair(),0)
 
     def test_real_scan(self):
-        base=self.save(self.cars[:10])
+        base=self.save(self.cars[:10],age=86400)
         with patch("gf_jobs.phone_session"),patch("gf_jobs.Form") as form,patch("gf_jobs.Device") as device:
             form.return_value.apply.return_value=(["宝马5系"],12)
             device.return_value.read.return_value=replace(self.page,cars=self.cars[11:8:-1],bottom=False)
@@ -90,7 +142,7 @@ class Refresh(TestCase):
         self.assertEqual(search(path=self.path)["total"],10)
 
     def test_no_match_full(self):
-        base=self.save(self.cars[:2])
+        base=self.save(self.cars[:2],age=86400)
         with patch("gf_jobs.phone_session"),patch("gf_jobs.Form") as form,patch("gf_jobs.Device") as device:
             form.return_value.apply.return_value=(["宝马5系"],2)
             device.return_value.read.return_value=replace(self.page,cars=self.cars[4:2:-1])

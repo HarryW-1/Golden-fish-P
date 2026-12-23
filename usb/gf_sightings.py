@@ -87,6 +87,11 @@ def timing(db):
         GROUP BY code,published_at""")}
 
 
+def publication_order(filters):
+    fields=filters.split()
+    return "最新发布" in fields or ("新到" in fields and "重置" in fields and "筛选" in fields)
+
+
 def follow_time(times,code,candidates,stamp):
     codes=[code] if code else list(set(candidates))
     if len(codes)==1:

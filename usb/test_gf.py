@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from gf_ai import MODELS, prepare, review
 from gf_cards import PACKAGE, overlap, parse_page
@@ -150,6 +150,18 @@ class TestGF(unittest.TestCase):
         phone.read.side_effect=[p,other,other,other]
         with self.assertRaisesRegex(RuntimeError,"回查失败"):
             scan(phone,Mock(),0,5,[])
+
+    @patch("collect.time.sleep")
+    def test_slow_pagination(self,_):
+        p=replace(parse_page(fixture(BODY,TITLE)),bottom=False)
+        tail=replace(p,bottom=True)
+        phone=Mock()
+        phone.read.side_effect=[p]*6+[tail,tail]
+        self.assertIn("已到底",scan(phone,Mock(),0,10,[]))
+        phone.read.side_effect=None
+        phone.read.return_value=p
+        with self.assertRaisesRegex(RuntimeError,"未检测到底部"):
+            scan(phone,Mock(),0,10,[])
 
     def test_bottom(self):
         p=parse_page(fixture(BODY,TITLE))

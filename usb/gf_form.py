@@ -379,8 +379,27 @@ class Form:
 
     def section(self,key):
         s=self.read()
-        if not panel(s):
-            raise RuntimeError("未找到高级筛选")
+        for attempt in range(5):
+            if not panel(s):
+                raise RuntimeError("未找到高级筛选")
+            if key!="车源标签" or any(f.text==key and f.active and f.rect[0]==0 for f in s):
+                break
+            if attempt==4:
+                raise RuntimeError("左侧菜单未找到车源标签，未提交筛选")
+            # Restrict the gesture to the visible left-hand category buttons.
+            width=max(f.rect[2] for f in s)
+            menu=sorted((f.rect for f in s if f.active and not f.edit and f.text
+                         and f.rect[0]==0 and .12*width<f.rect[2]<.42*width
+                         and f.text not in ("重置","确定","返回")),key=lambda r:r[1])
+            if len(menu)<3 or len({r[2] for r in menu})!=1:
+                raise RuntimeError("筛选左侧菜单位置未核实")
+            x=str(menu[0][2]//2)
+            start=(menu[-1][1]+menu[-1][3])//2
+            end=(menu[0][1]+menu[0][3])//2
+            self.device.check()
+            self.device.adb.run("shell","input","swipe",x,str(start),x,str(end),"410")
+            time.sleep(.58)
+            s=self.read()
         item=only((f for f in s if f.text==key and f.active and f.rect[0]==0),key)
         self.tap(item)
         return self.wait(lambda a:panel(a) and any(f.rect[0]>0 and
@@ -411,7 +430,7 @@ class Form:
         print(f"已核对{key} {pair[0]}–{pair[1]} {UNITS[key]}")
 
     def select(self,key,choice):
-        if choice not in CATEGORIES[key]:
+        if (key,choice)!=("车源标签","新到") and choice not in CATEGORIES[key]:
             raise ValueError("非预设筛选项")
         s=self.section(key)
         title=only((n for n in s if n.text==key and n.rect[0]>0),key+"标题")
@@ -437,11 +456,13 @@ class Form:
         verify_chips([f.text for f in filter_row(fields) if f.text],[target])
         return fields
 
-    def apply(self,query,ranges,options):
+    def apply(self,query,ranges,options,*,arrivals=False):
         ranges=ranges_for(ranges)
         for key,value in options.items():
             if key not in CATEGORIES or value not in CATEGORIES[key]:
                 raise ValueError("未知选项 "+key)
+        if arrivals:
+            options={**options,"车源标签":"新到"}
         target,s=self.search(query)
         s=self.clear_inherited(target)
         if ranges or options:

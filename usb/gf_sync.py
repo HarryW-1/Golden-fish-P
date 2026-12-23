@@ -1,26 +1,26 @@
 """Repeat searches within an exact, verified scope. Never advance a full scan on a prefix."""
-from collections import Counter
+from collections import Counter, namedtuple
 from contextlib import closing
 from datetime import datetime
 from dataclasses import replace
 import json
-import re
 import sqlite3
 import time
 
 from gf_availability import exists, series
 from gf_cards import STAMP
-from gf_form import chip_match
 from gf_identity import signature
-from gf_plan import year_label
 from listings import Listing
-from gf_sightings import timing, follow_time
+
+ARRIVAL_WINDOW=23*3600+1800
+Decision=namedtuple("Decision","base cars reason mode",defaults=["full"])
 
 
 def setup(db):
     db.execute("""CREATE TABLE IF NOT EXISTS gf_refresh(
         run TEXT PRIMARY KEY, scope TEXT NOT NULL, mode TEXT NOT NULL, base TEXT)""")
     db.execute("CREATE INDEX IF NOT EXISTS refresh_scope ON gf_refresh(scope,mode,run)")
+    db.execute("CREATE TABLE IF NOT EXISTS gf_refresh_start(run TEXT PRIMARY KEY, started_ns INTEGER NOT NULL)")
 
 
 def check_days(days):
@@ -29,7 +29,7 @@ def check_days(days):
 
 
 def scope(plan):
-    return json.dumps(dict(plan,query=series(plan["query"])),ensure_ascii=False,sort_keys=True)
+    return json.dumps(dict(plan,query=series(plan["query"]),order="published-v1"),ensure_ascii=False,sort_keys=True)
 
 
 def publish(db,run,result,count):
@@ -37,49 +37,27 @@ def publish(db,run,result,count):
         return
     setup(db)
     mode="partial"
-    if run.delta_base and result.startswith("增量完成"):
+    header=db.execute("SELECT filters FROM checkpoints WHERE run=?",(run.id,)).fetchone()
+    chips=json.loads(header[0]) if header else []
+    tagged="新到" in chips
+    ordered="最新发布" in chips and not tagged
+    if (run.delta_base and result.startswith("增量完成") and not run.rejected and not run.unrated
+            and (ordered or (tagged and run.expected==count))):
         mode="delta"
-    elif (result.startswith("已到底") and run.plan.get("city") and not run.parent and
+    elif (ordered and result.startswith("已到底") and run.plan.get("city") and not run.parent and
           not run.rejected and not run.unrated and run.expected==count and
           not any(t in result for t in ("范围外","数量不一致"))):
         mode="full"
     db.execute("INSERT OR IGNORE INTO gf_refresh VALUES(?,?,?,?)",
                (run.id,scope(run.plan),mode,run.delta_base))
-
-
-def legacy(header,tail,plan):
-    # Historical runs have no serialized plan. Only trust an exact chip-for-chip match.
-    if (not header or header[0]!=plan["city"] or "筛选" not in header or "重置" not in header
-            or tail!=(year_label(plan["model_year"]) if "model_year" in plan else "")):
-        return False
-    chips=header[header.index("筛选")+1:header.index("重置")]
-    if not chips or series(chips.pop(0))!=series(plan["query"]) or "新到" in chips:
-        return False
-    for name,pair in plan["ranges"].items():
-        match=chip_match(name,tuple(pair),chips)
-        if not match:
-            return False
-        chips.remove(match)
-    return Counter(chips)==Counter(plan["options"].values())
+    db.execute("INSERT OR IGNORE INTO gf_refresh_start VALUES(?,?)",(run.id,run.started))
 
 
 def baseline(db,plan):
-    key=scope(plan)
-    row=db.execute("SELECT max(run) FROM gf_refresh WHERE scope=? AND mode='full'",(key,)).fetchone()
-    if row[0]:
-        return row[0]
-    if not exists(db,"checkpoints"):
-        return None
-    for run,header,filters,status in db.execute("""SELECT r.run,c.filters,r.filters,r.status
-        FROM runs r JOIN checkpoints c ON c.run=r.run LEFT JOIN gf_refresh g ON r.run=g.run
-        WHERE g.run IS NULL AND c.parent IS NULL AND r.status LIKE '已到底%' ORDER BY r.run DESC"""):
-        if re.search(r"未解析片段 [1-9]|缺年款待复核 [1-9]|范围外|不一致|未核实|不确定项|续采",status):
-            continue
-        if not legacy(json.loads(header),filters.rpartition("重置")[2].strip(),plan):
-            continue
-        count=re.search(r"共\s*(\d+)\s*条",status)
-        if count and int(count[1])==db.execute("SELECT count(*) FROM observations WHERE run=?",(run,)).fetchone()[0]:
-            return run
+    # Only verified publication-order runs have the versioned scope. Older
+    # default-sort observations remain searchable but cannot define a boundary.
+    return db.execute("SELECT max(run) FROM gf_refresh WHERE scope=? AND mode='full'",
+                      (scope(plan),)).fetchone()[0]
 
 
 def identity(car):
@@ -89,7 +67,6 @@ def identity(car):
 def anchors(db,base,plan):
     # A short incremental page may contain fewer than eight cars. Keep the rest from this cycle.
     data={}
-    clocks=timing(db)
     for run, in db.execute("""SELECT run FROM gf_refresh WHERE scope=? AND base=? AND mode='delta'
                              ORDER BY run DESC""",(scope(plan),base)).fetchall()+[(base,)]:
         seen=set()
@@ -99,9 +76,9 @@ def anchors(db,base,plan):
                 (s.id IS NULL OR (s.misses=0 AND s.last_key=o.fingerprint))""",(run,)):
             car=Listing(**json.loads(payload))
             if code:
-                _,stamp=follow_time(clocks,code,[],car.timestamp)
-                car=replace(car,code=code,timestamp=stamp)
-            if not car.city or not car.year or not car.price or not STAMP.fullmatch(car.timestamp):
+                car=replace(car,code=code)  # never substitute the detail update time
+            if ("置顶" in car.tags or "推荐" in car.tags or not car.city or not car.year
+                    or not car.price or not STAMP.fullmatch(car.timestamp)):
                 continue
             key=identity(car)
             if key in seen:
@@ -117,34 +94,38 @@ def choose(path,plan,days,now=None):
     if plan["kind"]!="search":
         raise ValueError("仅车型任务支持全量周期")
     if not days:
-        return None,[],"已指定每次全量"
-    if not plan["city"]:
-        return None,[],"执行时先回读手机城市，再按同范围历史决定"
-    if not path.exists():
-        return None,[],"首次采集此范围"
+        return Decision(None,[],"已指定每次全量")
+    if not plan["city"] or not path.exists():
+        return Decision(None,[],"首次采集此范围")
     now=time.time() if now is None else now
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as db:
         db.execute("BEGIN")
-        if not exists(db,"gf_refresh") or not exists(db,"runs"):
-            return None,[],"首次采集此范围"
+        if not exists(db,"gf_refresh_start") or not exists(db,"gf_refresh"):
+            return Decision(None,[],"首次按最新发布采集此范围")
         base=baseline(db,plan)
         if not base:
-            return None,[],"没有同范围的可靠全量记录"
-        stamp=datetime.strptime(base,"%Y%m%d_%H%M%S_%f")
-        age=now-stamp.timestamp()
-        if age<0 or age>=days*86400 or ("车龄" in plan["ranges"] and stamp.year!=datetime.fromtimestamp(now).year):
-            return base,[],"上次全量已到期或车龄年份已变化"
+            return Decision(None,[],"没有同范围的最新发布全量记录")
+        first,last=db.execute("""SELECT min(CASE WHEN g.run=? THEN started_ns END),max(started_ns)
+            FROM gf_refresh g JOIN gf_refresh_start t USING(run)
+            WHERE scope=? AND (g.run=? OR (g.mode='delta' AND g.base=?))""",
+            (base,scope(plan),base,base)).fetchone()
+        if not first or now<last/1e9 or now-first/1e9>=days*86400 or (
+                "车龄" in plan["ranges"] and
+                datetime.fromtimestamp(first/1e9).year!=datetime.fromtimestamp(now).year):
+            return Decision(base,[],"上次全量到期、时钟异常或车龄年份变化")
+        if now-last/1e9<ARRIVAL_WINDOW:
+            return Decision(base,[],"上轮可靠采集开始距今不足 23.5 小时，读完车源标签「新到」列表","arrivals")
+        if plan["city"]!="全国":
+            return Decision(base,[],"指定城市可能优先展示本地车，按最新发布读到底")
         cars=anchors(db,base,plan)
         if not cars:
-            return base,[],"没有可安全比对的历史车源"
-        return base,cars,f"按最新发布比对最近 {len(cars)} 台，命中任一完全重复车源后停止"
+            return Decision(base,[],"没有可安全比对的历史车源")
+        return Decision(base,cars,f"按最新发布比对最近 {len(cars)} 台，命中任一完全重复车源后停止","delta")
 
 
 def preview(path,plan,days):
-    base,cars,reason=choose(path,plan,days)
-    pending=bool(days and not plan.get("city"))
-    return dict(mode="pending" if pending else "delta" if cars else "full",base=base,
-                count=len(cars),reason=reason,days=days)
+    d=choose(path,plan,days)
+    return dict(mode=d.mode,base=d.base,count=len(d.cars),reason=d.reason,days=days)
 
 
 class Boundary:
