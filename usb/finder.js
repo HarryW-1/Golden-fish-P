@@ -8,6 +8,7 @@ const label = r => (r.family || r.title) + (r.badge ? ' '+r.badge+' TFSI' : r.va
 const subtitle = r => [r.model_year ? r.model_year+'款' : '',r.badge && /quattro/i.test(r.variant)?'Quattro':'',r.trim].filter(Boolean).join(' · ');
 const day = run => run.slice(0,4)+'-'+run.slice(4,6)+'-'+run.slice(6,8)+' '+run.slice(9,11)+':'+run.slice(11,13);
 const savedKey='gf.favorites.1';
+const reusePlan=new URLSearchParams(location.search).get('reuse');
 let saved = new Set();
 try { saved=new Set(JSON.parse(localStorage.getItem(savedKey)||'[]')); } catch {}
 let data, visible=[], current=new Map(), favorites=false, page=1, seq=0, applied;
@@ -103,6 +104,15 @@ function receipt(){
 }
 function render(to=1){
   receipt();
+  $('reuseBanner').hidden=!data.reuse;
+  if(data.reuse){
+    const r=data.reuse;
+    $('reuseTitle').textContent='本地复用 · '+r.label;
+    $('reuseScope').textContent=r.notice;
+    $('reuseScope').className=r.covered?'':'partial';
+    $('reuseVerified').textContent=[r.batch?'覆盖批次 '+day(r.batch)+' · '+r.source:'',
+      r.latest?'最近核实 '+r.latest:'',r.total?'3 天内核实 '+r.recent+' 条':'',r.old?'超过 7 天 '+r.old+' 条':''].filter(Boolean).join(' · ');
+  }
   visible=favorites?data.rows.filter(r=>saved.has(r.id)):data.rows;
   current=new Map(visible.map(r=>[r.id,r]));
   $('count').textContent=saved.size;
@@ -110,7 +120,7 @@ function render(to=1){
   $('db').parentElement.title='查看采集批次和时间';
   $('tags').innerHTML=chips(data.filters);
   const series=data.filters.series;
-  $('broaden').hidden=!series || data.series_counts[series]===data.total;
+  $('broaden').hidden=!!reusePlan || !series || data.series_counts[series]===data.total;
   if(series) $('broaden').textContent='查看全部 '+data.series_name+' ('+data.series_counts[series]+') →';
   $('highlights').hidden=favorites || !data.recommendations.length;
   $('picks').innerHTML=favorites?'':data.recommendations.map(id=>current.get(id)).map(card).join('');
@@ -125,6 +135,7 @@ function render(to=1){
   $('empty').hidden=!!visible.length;
   $('empty').textContent=!data.inventory?'暂无已采集到底的数据。请先运行 search-usb.bat。':favorites?'这里还没有可显示的收藏。点击车源右侧的心形图标即可收藏。':'没有匹配的本地车源。可清空条件，或先采集更大范围的列表。';
   if(audit&&!data.inventory)$('empty').textContent=scope==='pending'?'目前没有首次缺失的车源。首次完整核查未找到时，车源会出现在这里。':'目前没有推定下架的车源。连续两次有效核查都未找到才会标记，再次确认出现后自动恢复。';
+  if(data.reuse&&!visible.length)$('empty').textContent=data.inventory?'附加条件下没有匹配，清空附加条件可恢复本地结果。':data.reuse.notice;
   $('pages').hidden=$('download').disabled=!visible.length;
   $('results').hidden=false;
   paginate(to);
@@ -137,6 +148,7 @@ function request(){
 }
 async function run(p=request(), model=''){
   if(busy)return;
+  if(reusePlan&&!favorites){p.set('reuse',reusePlan);model=''}
   const ticket=++seq;
   p.set('sort',model?'rank':$('sort').value);
   if(model){
@@ -352,6 +364,17 @@ $('download').onclick=()=>{
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),2000);
 };
+if(reusePlan){
+  document.body.classList.add('reuse');
+  $('reuseBanner').hidden=false;
+  $('model').value='';
+  $('q').value='';
+  $('q').placeholder='例如 55 TFSI、四驱、30 万以内';
+  $('hero').querySelector('h1').textContent='在本地结果中继续筛选';
+  $('filters').elements.scope.parentElement.hidden=true;
+  $('pendingStock').hidden=$('goneStock').hidden=true;
+  $('reset').textContent='清空附加条件';
+}
 mode();
-statusModels();
+if(!reusePlan)statusModels();
 run();

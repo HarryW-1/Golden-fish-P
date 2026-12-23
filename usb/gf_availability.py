@@ -171,7 +171,7 @@ def stable(plan):
 
 
 def verified_scan(plan,total,count,run,result):
-    if not plan or plan["kind"]!="search":
+    if not plan or plan["kind"]!="search" or result.startswith("增量") or getattr(run,"delta_base",None):
         return "增量或手动列表"
     if not stable(plan):
         return "筛选可能变化"

@@ -81,6 +81,7 @@ class Run:
     def __init__(self, root):
         self.started=time.time_ns()
         self.plan=self.expected=self.raw_count=None
+        self.delta_base=None
         self.stock_summary=""
         self.id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         self.directory = Path(root)/self.id
@@ -234,6 +235,8 @@ class Run:
                 if result.startswith(("已到底","增量完成")):
                     count=self.raw_count if self.raw_count is not None else len(self.items)+self.merged
                     reason=stock.verified_scan(self.plan,self.expected,count,self,result)
+                    import gf_sync
+                    gf_sync.publish(self.db,self,result,count)
                     self.stock_summary=stock.complete(self.db,self.id,self.items,self.plan,
                                                       self.started,not reason,reason)
                     result+="；"+self.stock_summary

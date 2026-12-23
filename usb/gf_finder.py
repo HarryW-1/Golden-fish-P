@@ -125,7 +125,7 @@ def freshness(checked,now):
                 age_days=days,age_level=level,age_note=note)
 
 
-def inventory(path=DB, scope="latest"):
+def inventory(path=DB, scope="latest", *, include_headers=False):
     """Union of the newest completed run for each filter, or all completed runs."""
     if scope not in ("latest","history","pending","delisted"):
         raise ValueError("未知数据范围")
@@ -135,6 +135,9 @@ def inventory(path=DB, scope="latest"):
     selected, rows, seen = [], [], set()
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
+        if not exists(db,"runs") or not exists(db,"observations"):
+            return [],[]
+        have_headers=include_headers and exists(db,"checkpoints")
         observed=defaultdict(list)
         times=timing(db)
         for key,code in card_candidates(db):
@@ -156,18 +159,32 @@ def inventory(path=DB, scope="latest"):
             sql="""SELECT o.position,o.fingerprint,o.payload,s.misses,s.first_miss,s.second_miss,s.last_run,s.last_key,s.reopened,s.code
                    FROM observations o LEFT JOIN gf_stock_links l ON l.run=o.run AND l.fingerprint=o.fingerprint
                    LEFT JOIN gf_stock s ON s.id=l.stock"""
+        deltas={}
+        if exists(db,"gf_refresh"):
+            deltas=dict(db.execute("""SELECT g.run,EXISTS(SELECT 1 FROM gf_refresh f
+                WHERE f.scope=g.scope AND f.mode='full' AND f.run>g.base)
+                FROM gf_refresh g WHERE g.mode='delta'"""))
         runs = db.execute("""SELECT run,filters,status FROM runs WHERE status LIKE '已到底%'
-          OR (status LIKE '增量完成%' AND (? != 'latest' OR run>=strftime('%Y%m%d_%H%M%S','now','localtime','-24 hours')))
-          ORDER BY run DESC""",(scope,))
+          OR status LIKE '增量完成%' ORDER BY run DESC""")
+        cutoff=time.strftime("%Y%m%d_%H%M%S",time.localtime(now-86400))
         for run, filters, status in runs:
             inc=status.startswith("增量完成")
-            older=scope=="latest" and not inc and filters in seen
+            if inc and scope=="latest" and run not in deltas and run<cutoff:
+                continue
+            # A repeat search sorted by publish time covers the same list as default order.
+            group=filters.replace(" 最新发布 "," 排序 ",1)
+            older=scope=="latest" and (bool(deltas.get(run)) if inc else group in seen)
             if (older or wanted) and run not in revisit:
                 continue
             if not inc:
-                seen.add(filters)
+                seen.add(group)
             warning = "数量不一致" in status or bool(re.search(r"未解析片段 [1-9]|范围外数据", status))
             selected.append(dict(run=run, filters=filter_summary(filters), warning=warning,incremental=inc))
+            if include_headers:
+                saved=db.execute("SELECT filters FROM checkpoints WHERE run=?",(run,)).fetchone() if have_headers else None
+                selected[-1].update(model_delta=run in deltas,header=json.loads(saved[0]) if saved else filters.split(),
+                                    raw_filters=filters,older=older,
+                                    uncertain=bool(re.search(r"缺年款待复核 [1-9]|续采|未核实|不确定项",status)))
             for pos,key,payload,misses,first,second,last,latest_key,reopened,stock_code in db.execute(
                     sql+" WHERE o.run=? ORDER BY o.position",(run,)):
                 misses=misses or 0

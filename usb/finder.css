@@ -134,3 +134,12 @@ dt{color:var(--dim)}dd{margin:0}
 .age-note{display:inline-block;margin:5px 0 0 6px;padding:2px 7px;border-radius:5px;font-size:12px;line-height:1.5;color:#804502;background:#fff2d8;white-space:normal}
 .pick .age-note,#detail>.age-note{margin:9px 0 0}
 .age-note.overdue{background:#ffe7e4;color:#a12019;font-weight:700;border-left:3px solid #bd352b}
+#reuseBanner{padding:18px 22px;margin-bottom:14px;border-left:4px solid var(--green)}
+#reuseBanner a{float:right;color:var(--green);font-weight:600;margin-left:10px}
+#reuseBanner strong{font-size:18px}
+#reuseBanner p{margin:5px 0 0;color:var(--dim)}
+#reuseBanner .partial{color:#924700}
+.reuse .car,.reuse .modelbar,.reuse .examples{display:none}
+.reuse .intro{width:100%;padding:18px 24px}
+.reuse .hero{min-height:auto;height:auto}
+.reuse .intro h1{font-size:18px;margin:0 0 10px}

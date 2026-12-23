@@ -16,21 +16,45 @@
 <p class="note">每轮先选择全国，回读确认后重新进入「新到」。最近 24 小时的增量会参与找车。此模式只记录出现，不累计缺失。</p></div>
 <div id="queryFields" hidden>
 <div class="preview"><b>全量采集默认仅采集车龄 7 年以内的车源（0–7 年）。</b>
-<p class="note">指定车龄、上牌年份或年款时按指令执行。需要全部车龄时，请写「不限车龄」。</p></div>
-<label for="command">采集指令</label>
+ <p class="note">指定车龄、上牌年份或年款时按指令执行。需要全部车龄时，请写「不限车龄」。</p></div>
+ <label for="command">采集指令</label>
 <textarea rows="3" maxlength="160" id="command" placeholder="采集南京两年内的奔驰C级，里程3万公里以内"></textarea>
 <div class="examples"><button>全国凯迪拉克CT6 25款之后的款</button><button>杭州宝马5系，5年内，价格26到28万</button><button>两年以内的奥迪A6L</button></div>
 <label for="model">指令解析</label><select id="model"><option value="">本地规则 · 免费</option><option value="deepseek">DeepSeek Flash · High</option><option value="terra">Terra</option></select>
-<p id="cost" class="note"></p></div>
+<p id="cost" class="note"></p>
+<label for="fullDays">全量采集周期</label>
+<select id="fullDays">
+<option value="4">智能采集 · 每 4 天全量</option>
+<option value="3">智能采集 · 每 3 天全量</option>
+<option value="5">智能采集 · 每 5 天全量</option>
+<option value="7">智能采集 · 每 7 天全量</option>
+<option value="1">智能采集 · 每天全量</option>
+<option value="2">智能采集 · 每 2 天全量</option>
+<option value="6">智能采集 · 每 6 天全量</option>
+<option value="0">每次全量</option></select>
+<p class="note">同一范围首次采全量。周期内按最新发布比对最近 8 台，命中任一台即停。到期后下次执行重新采全量。</p></div>
 <label for="interval">执行频率</label><select id="interval"><option value="0">只执行一次</option><option value="15">每 15 分钟</option><option value="30">每 30 分钟</option><option value="60" selected>每小时</option><option value="120">每 2 小时</option><option value="240">每 4 小时</option><option value="720">每 12 小时</option><option value="1440">每天</option></select>
+<details id="retrySettings"><summary id="retryTitle">失败重试 · 每 30 秒，最多 2 次</summary>
+<div class="split"><label>间隔（秒）<input id="retrySec" type="number" value="30" min="1" max="86400" required></label>
+<label>重试次数<input id="retries" type="number" value="2" min="0" max="20" required></label></div>
+<p id="retryTip" class="note"></p><p id="mail" class="note"></p></details>
+<label class="hold"><input type="checkbox" id="hold"> 先排队，手动启动这部手机的队列</label>
 <div class="preview" id="preview" hidden></div>
+<div id="strategy" hidden aria-live="polite"></div>
 <p class="note" id="policy" hidden></p>
 <label id="yearOption" hidden><input type="checkbox" id="includeYear"> <span id="yearText"></span></label>
+<div id="reuseBox" hidden aria-live="polite">
+<strong id="reuseCount"></strong>
+<p id="reuseNote"></p><p id="reuseTime"></p>
+<a id="reuseLink" target="_blank" rel="noopener" hidden>查看本地结果与推荐 ↗</a>
+</div>
 <button id="submit" class="primary">启用定时采集</button><p id="message" role="status"></p>
-<p class="note">启用后立即执行首轮。请保留 GF 服务窗口，保持手机解锁并停在车源应用找车页。关闭网页不会停止任务。</p>
+<p class="note">请在任务队列中查看执行进度。请保留 GF 服务窗口，保持手机解锁并停在车源应用找车页。关闭网页不会停止任务。</p>
 </section>
 <section class="queue"><div class="qhead"><h2>任务队列</h2><span id="poll">每 3 秒更新</span></div>
+<p class="note">同一部手机从上往下依次执行。拖动待执行卡片到另一张的上方或下方，也可用箭头调序。</p>
+<div id="alarm" hidden role="alert"></div><p id="queueMessage" role="status"></p>
 <div id="tasks"></div>
-<div class="hint"><b>采集记录保存在本机</b><p>中断的批次单独保留。移除任务不会删除车源。定时任务从本轮结束后开始计时，失败后按原间隔重试。</p></div>
+<div class="hint"><b>采集记录保存在本机</b><p>中断的批次单独保留。移除任务不会删除车源。定时任务完成后开始计时，到点自动排到队尾。重试期间保留队首，次数耗尽后停止该任务并提醒，下一项继续。</p></div>
 </section></div>
 </main></body></html>

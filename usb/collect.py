@@ -18,7 +18,7 @@ def same_view(previous, page):
                for a,b in zip(old,new))
 
 
-def scan(device, run, start, limit, expect, resume=None, *, verify=True,progress=None,model_year=None):
+def scan(device, run, start, limit, expect, resume=None, *, verify=True,progress=None,model_year=None,boundary=None):
     if isinstance(run,Run):
         device.history_path=run.directory.parent/"history.sqlite3"
         device.read_source="collect"
@@ -48,8 +48,10 @@ def scan(device, run, start, limit, expect, resume=None, *, verify=True,progress
         run.record(page,number,common,time.monotonic()-start,preserve=True)
         if progress:
             progress(len(run.items),number)
-        if page.bottom and previous and previous.bottom and stalls:
-            status=f"已到底，回查 {repairs} 次"
+        hit=boundary and boundary.check(page,common)
+        if hit or (page.bottom and previous and previous.bottom and stalls):
+            status=(f"增量完成，命中最近 {len(boundary.keys)} 台中的完全重复车源" if hit else
+                    f"已到底，回查 {repairs} 次"+("，增量未命中或顺序异常，已读完全量" if boundary else ""))
             if isinstance(run,Run):
                 cars=list(run.items.values())
                 targets=duplicates(cars)

@@ -4,6 +4,8 @@ import sqlite3
 import threading
 import time
 import uuid
+import gf_alerts
+import gf_sync
 import gf_availability as stock
 from contextlib import closing
 from pathlib import Path
@@ -17,7 +19,7 @@ from gf_feed import collect_prefix
 from collect import scan
 
 
-def execute(serial,plan,stop,update,db_path):
+def execute(serial,plan,stop,update,db_path,*,full_days=4,set_mode=None):
     plan=collection_plan(plan)
     started=time.time_ns()
     start=time.monotonic()
@@ -27,6 +29,7 @@ def execute(serial,plan,stop,update,db_path):
         device.read_source="collect"
         feed=plan["kind"]=="feed"
         total=None
+        boundary=None
         if not feed:
             with device.reader(True,form=True):
                 form=Form(device)
@@ -39,12 +42,16 @@ def execute(serial,plan,stop,update,db_path):
                     plan["city"]=form.result_city
                 if plan["city"]:
                     verified.append(plan["city"])
+                base,cars,_=gf_sync.choose(db_path,plan,full_days)
+                if cars and total!=0:
+                    form.sort_by("最新发布")
+                    boundary=gf_sync.Boundary(cars)
             if total==0:
                 device.check()
                 return "平台明确返回 0 条，未替换旧批次。"+stock.zero(db_path,plan,started)
         run=Run(db_path.parent)
         run.plan,run.expected,run.started=plan,total,started
-        status="增量未完成" if feed else "未完成"
+        status="增量未完成" if feed or boundary else "未完成"
         bounds=plan.get("model_year")
         screens=0
         def progress(count,n):
@@ -52,22 +59,27 @@ def execute(serial,plan,stop,update,db_path):
             screens=n
             update(run.id,count,n)
         try:
+            if set_mode:
+                set_mode("全国新到" if feed else f"增量比对 · 最近 {len(cars)} 台" if boundary else "全量采集")
             progress(0,0)
             with device.reader(True,form=feed):
                 if feed:
                     result=collect_prefix(device,run,start,plan["count"],progress)
                 else:
-                    result=scan(device,run,start,max(300,(total or 0)+10),verified,progress=progress,model_year=bounds)
+                    result=scan(device,run,start,max(300,(total or 0)+10),verified,progress=progress,
+                                model_year=bounds,boundary=boundary)
+                    if boundary and boundary.hit:
+                        run.delta_base=base
                     from auto_search import audit
                     if audit(run.items.values(),plan["ranges"]):
                         raise RuntimeError("发现范围外数据，请核对筛选")
-                    if total is not None and len(run.items)+run.merged!=total:
+                    if not run.delta_base and total is not None and len(run.items)+run.merged!=total:
                         raise RuntimeError("数量不一致，保留部分结果供核对")
             if bounds:
                 scanned=len(run.items)+run.merged
                 run.keep_model_year(bounds)
                 progress(len(run.items),screens)
-                result+=f"，全车系读取 {scanned} 条，{year_label(bounds)}匹配 {len(run.items)} 条，缺年款待复核 {len(run.unrated)} 条"
+                result+=f"，列表读取 {scanned} 条，{year_label(bounds)}匹配 {len(run.items)} 条，缺年款待复核 {len(run.unrated)} 条"
             device.check()
             status=result+f"，共 {len(run.items)} 条，未解析片段 {len(run.rejected)} 个，耗时 {time.monotonic()-start:.1f} 秒"
         finally:
@@ -99,13 +111,58 @@ class Queue:
             """)
             db.execute("BEGIN IMMEDIATE")
             stock.setup(db)
+            gf_sync.setup(db)
+            db.execute("CREATE TABLE IF NOT EXISTS queue_hold(serial TEXT PRIMARY KEY)")
+            columns={r[1] for r in db.execute("PRAGMA table_info(collection_jobs)")}
+            for key,spec in (("priority","INTEGER"),("failures","INTEGER DEFAULT 0"),
+                             ("retry_sec","INTEGER DEFAULT 30"),("retries","INTEGER DEFAULT 2"),
+                             ("full_days","INTEGER DEFAULT 0"),("alert","TEXT DEFAULT ''")):
+                if key not in columns:
+                    db.execute(f"ALTER TABLE collection_jobs ADD COLUMN {key} {spec}")
+            db.execute("UPDATE collection_jobs SET priority=id WHERE priority IS NULL")
+
+    def dashboard(self):
+        with closing(connect(self.path)) as db:
+            held=[r[0] for r in db.execute("SELECT serial FROM queue_hold")]
+        return dict(jobs=self.rows(),held=held,mail=gf_alerts.configured())
+
+    def hold(self,serial,value):
+        with closing(connect(self.path)) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            if not isinstance(serial,str) or not db.execute(
+                    "SELECT 1 FROM collection_jobs WHERE serial=?",(serial,)).fetchone():
+                raise ValueError("未知设备")
+            if value:
+                db.execute("INSERT OR IGNORE INTO queue_hold VALUES(?)",(serial,))
+            else:
+                db.execute("DELETE FROM queue_hold WHERE serial=?",(serial,))
+
+    def move(self,jid,target,side):
+        if type(jid)!=int or type(target)!=int or jid==target or side not in ("before","after"):
+            raise ValueError("排序参数无效")
+        with closing(connect(self.path)) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            ids=[r[0] for r in db.execute("""SELECT id FROM collection_jobs WHERE state='queued'
+                AND serial=(SELECT serial FROM collection_jobs WHERE id=?) ORDER BY priority,id""",(jid,))]
+            if jid not in ids or target not in ids:
+                raise ValueError("只能调整同一手机尚未开始的任务，请刷新队列")
+            ids.remove(jid)
+            ids.insert(ids.index(target)+(side=="after"),jid)
+            db.executemany("UPDATE collection_jobs SET priority=? WHERE id=?",enumerate(ids,1))
+
+    @staticmethod
+    def tail(db):
+        return db.execute("SELECT coalesce(max(priority),0)+1 FROM collection_jobs").fetchone()[0]
 
     def rows(self):
         with closing(connect(self.path)) as db:
             db.row_factory=sqlite3.Row
             rows=[dict(r) for r in db.execute("""SELECT id,serial,plan,interval_min,state,due,message,run,
-                  count,screens,started,ended FROM collection_jobs
-                  ORDER BY state IN ('running','stopping') DESC, state IN ('waiting','queued','paused') DESC,id DESC""")]
+                  count,screens,started,ended,failures,retries,retry_sec,full_days,alert FROM collection_jobs
+                  ORDER BY serial,CASE state WHEN 'running' THEN 0 WHEN 'stopping' THEN 0
+                  WHEN 'retry' THEN 1 WHEN 'queued' THEN 2 WHEN 'waiting' THEN 3
+                  WHEN 'failed' THEN 4 WHEN 'paused' THEN 5 ELSE 6 END,
+                  CASE WHEN state='queued' THEN priority WHEN state='waiting' THEN due ELSE -id END,id""")]
             checkpoints=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='checkpoints'").fetchone()
             for r in rows:
                 r["plan"]=json.loads(r["plan"])
@@ -119,7 +176,11 @@ class Queue:
                             r["phone_chips"]=header[header.index("筛选")+1:header.index("重置")]
         return rows
 
-    def add(self,serial,plan,minutes):
+    def add(self,serial,plan,minutes,*,full_days=4,retry_sec=30,retries=2,hold=False):
+        if (type(retry_sec)!=int or not 1<=retry_sec<=86400 or type(retries)!=int
+                or not 0<=retries<=20 or type(hold)!=bool):
+            raise ValueError("重试间隔应为 1–86400 秒，重试次数应为 0–20 次")
+        gf_sync.check_days(full_days)
         plan=collection_plan(plan)
         if type(minutes)!=int or minutes not in (0,15,30,60,120,240,720,1440):
             raise ValueError("请选择采集间隔")
@@ -127,26 +188,36 @@ class Queue:
             db.execute("BEGIN IMMEDIATE")
             raw=json.dumps(plan,ensure_ascii=False,sort_keys=True)
             if db.execute("""SELECT 1 FROM collection_jobs WHERE serial=? AND plan=? AND
-                interval_min=? AND state IN ('queued','running','waiting','stopping')""",
+                interval_min=? AND state IN ('queued','running','waiting','retry','stopping')""",
                 (serial,raw,minutes)).fetchone():
                 raise ValueError("这部手机已存在相同任务")
-            return db.execute("""INSERT INTO collection_jobs(serial,plan,interval_min,state,due)
-                VALUES(?,?,?,'queued',?)""",(serial,raw,minutes,time.time())).lastrowid
+            if hold:
+                db.execute("INSERT OR IGNORE INTO queue_hold VALUES(?)",(serial,))
+            return db.execute("""INSERT INTO collection_jobs(serial,plan,interval_min,state,due,priority,
+                full_days,retry_sec,retries) VALUES(?,?,?,'queued',?,?,?,?,?)""",
+                (serial,raw,minutes,time.time(),self.tail(db),full_days,retry_sec,retries)).lastrowid
 
     def change(self,jid,action):
         if type(jid)!=int or action not in ("stop","resume","dismiss"):
             raise ValueError("任务操作无效")
         with self.guard,closing(connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row=db.execute("SELECT state FROM collection_jobs WHERE id=?",(jid,)).fetchone()
+            row=db.execute("SELECT state,serial FROM collection_jobs WHERE id=?",(jid,)).fetchone()
             if not row:
                 raise ValueError("任务不存在")
             state=row[0]
             if action=="dismiss" and state in ("done","failed","paused"):
                 db.execute("DELETE FROM collection_jobs WHERE id=?",(jid,))
+                db.execute("""DELETE FROM queue_hold WHERE serial=? AND NOT EXISTS
+                              (SELECT 1 FROM collection_jobs WHERE serial=?)""",(row[1],row[1]))
             elif action=="resume" and state in ("paused","done","failed"):
-                db.execute("UPDATE collection_jobs SET state='queued',due=?,message='' WHERE id=?",(time.time(),jid))
-            elif action=="stop" and state in ("queued","waiting","running"):
+                if db.execute("""SELECT 1 FROM collection_jobs a JOIN collection_jobs b
+                        ON a.serial=b.serial AND a.plan=b.plan AND a.interval_min=b.interval_min
+                        WHERE a.id=? AND b.state IN ('queued','running','waiting','retry','stopping')""",(jid,)).fetchone():
+                    raise ValueError("这部手机已存在相同任务")
+                db.execute("""UPDATE collection_jobs SET state='queued',due=?,message='',priority=?,
+                    failures=0,alert='',run='',count=0,screens=0 WHERE id=?""",(time.time(),self.tail(db),jid))
+            elif action=="stop" and state in ("queued","waiting","running","retry"):
                 if jid in self.active:
                     self.active[jid].set()
                 db.execute("UPDATE collection_jobs SET state=?,due=NULL WHERE id=?",
@@ -160,10 +231,16 @@ class Queue:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""UPDATE collection_jobs SET state='paused',message='上次进程中断，需手动恢复',due=NULL
                 WHERE state IN ('running','stopping') AND heartbeat<?""",(now-90,))
+            due=db.execute("SELECT id FROM collection_jobs WHERE state='waiting' AND due<=? ORDER BY due,id",(now,)).fetchall()
+            if due:
+                tail=self.tail(db)
+                db.executemany("UPDATE collection_jobs SET state='queued',priority=? WHERE id=?",
+                               ((tail+i,r[0]) for i,r in enumerate(due)))
             row=db.execute("""SELECT id,serial,plan FROM collection_jobs j
-                WHERE state IN ('queued','waiting') AND due<=? AND NOT EXISTS(
-                SELECT 1 FROM collection_jobs k WHERE k.serial=j.serial AND k.state IN ('running','stopping'))
-                ORDER BY due,id LIMIT 1""",(now,)).fetchone()
+                WHERE state IN ('queued','retry') AND due<=? AND serial NOT IN (SELECT serial FROM queue_hold)
+                AND NOT EXISTS(SELECT 1 FROM collection_jobs k WHERE k.serial=j.serial AND
+                  (k.state IN ('running','stopping') OR (k.state='retry' AND k.id!=j.id)))
+                ORDER BY priority,id LIMIT 1""",(now,)).fetchone()
             if not row:
                 return
             db.execute("""UPDATE collection_jobs SET state='running',started=?,ended=NULL,heartbeat=?,
@@ -172,13 +249,22 @@ class Queue:
             return row[0],row[1],collection_plan(json.loads(row[2]))
 
     def work(self,jid,serial,plan,stop):
+        label="采集中"
+        def set_mode(value):
+            nonlocal label
+            label=value
         def progress(run,count,n):
             with closing(connect(self.path)) as db,db:
-                db.execute("""UPDATE collection_jobs SET run=?,count=?,screens=?,message='采集中'
-                     WHERE id=? AND owner=?""",(run,count,n,jid,self.owner))
+                db.execute("""UPDATE collection_jobs SET run=?,count=?,screens=?,message=?
+                     WHERE id=? AND owner=?""",(run,count,n,label,jid,self.owner))
         failed=True
         try:
-            msg=self.runner(serial,plan,stop,progress,self.path)
+            if self.runner is execute:
+                with closing(connect(self.path)) as db:
+                    days=db.execute("SELECT full_days FROM collection_jobs WHERE id=?",(jid,)).fetchone()[0]
+                msg=execute(serial,plan,stop,progress,self.path,full_days=days,set_mode=set_mode)
+            else:
+                msg=self.runner(serial,plan,stop,progress,self.path)
             failed=False
         except (ValueError,RuntimeError) as exc:
             msg=str(exc)[:200]
@@ -188,25 +274,39 @@ class Queue:
             try:
                 with closing(connect(self.path)) as db,db:
                     db.execute("BEGIN IMMEDIATE")
-                    row=db.execute("SELECT interval_min,state FROM collection_jobs WHERE id=? AND owner=?",
+                    row=db.execute("SELECT interval_min,state,failures,retries,retry_sec FROM collection_jobs WHERE id=? AND owner=?",
                                    (jid,self.owner)).fetchone()
                     if not row or row[1] not in ("running","stopping"):
                         return
-                    minutes,state=row
+                    minutes,state,failures,retries,delay=row
                     now=time.time()
+                    due=None
+                    alert=""
                     if stop.is_set() or state=="stopping":
                         end="paused"
                         msg="已停止，保留已采集记录"
-                    elif minutes:
-                        end="waiting"
-                        if failed:
-                            msg="本轮未完成，下次按计划重试。"+msg
+                    elif failed:
+                        failures+=1
+                        if failures<=retries:
+                            end="retry"
+                            due=now+delay
+                        else:
+                            end="failed"
+                            alert="准备发送邮件" if gf_alerts.configured() else "仅本机提醒"
                     else:
-                        end="failed" if failed else "done"
-                    db.execute("""UPDATE collection_jobs SET state=?,message=?,ended=?,due=?,owner=NULL
-                        WHERE id=?""",(end,msg,now,now+minutes*60 if end=="waiting" else None,jid))
+                        failures=0
+                        end="waiting" if minutes else "done"
+                        if minutes:
+                            due=now+minutes*60
+                    db.execute("""UPDATE collection_jobs SET state=?,message=?,ended=?,due=?,owner=NULL,
+                               failures=?,alert=? WHERE id=?""",(end,msg,now,due,failures,alert,jid))
             finally:
                 self.active.pop(jid,None)
+        if alert=="准备发送邮件":
+            result=gf_alerts.notify(jid,failures)
+            with closing(connect(self.path)) as db,db:
+                db.execute("UPDATE collection_jobs SET alert=? WHERE id=? AND state='failed' AND ended=?",
+                           (result,jid,now))
 
     def tick(self):
         with self.guard:
@@ -231,7 +331,7 @@ class Queue:
                     self.tick()
                 except sqlite3.Error:
                     print("任务队列暂时忙，将重试",flush=True)
-                self.exit.wait(2)
+                self.exit.wait(1)
         self.thread=threading.Thread(target=loop,daemon=True)
         self.thread.start()
 
@@ -245,6 +345,17 @@ class Queue:
         if not isinstance(args,dict):
             raise ValueError("需要任务参数")
         action=args.get("action")
+        if action=="move":
+            self.move(args.get("id"),args.get("target"),args.get("side"))
+            return {"ok":True}
+        if action in ("hold","release"):
+            self.hold(args.get("serial"),action=="hold")
+            return {"ok":True}
+        if action=="strategy":
+            return gf_sync.preview(self.path,collection_plan(args.get("plan")),args.get("full_days",4))
+        if action=="reuse":
+            from gf_reuse import reuse
+            return reuse(args.get("plan"),path=self.path)["reuse"]
         if action=="preview":
             notices=[]
             plan=parse(args.get("text"),args.get("model",""),notices=notices)
@@ -253,6 +364,8 @@ class Queue:
             serial=args.get("serial")
             if serial not in phones():
                 raise ValueError("请选择在线且已授权的手机")
-            return {"id":self.add(serial,args.get("plan"),args.get("minutes"))}
+            return {"id":self.add(serial,args.get("plan"),args.get("minutes"),
+                         retry_sec=args.get("retry_sec",30),retries=args.get("retries",2),
+                         full_days=args.get("full_days",4),hold=args.get("hold",False))}
         self.change(args.get("id"),action)
         return {"ok":True}

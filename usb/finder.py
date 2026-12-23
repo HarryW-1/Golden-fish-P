@@ -106,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
             url = urlsplit(self.path)
             if url.path in ("/api/phones","/api/collect"):
                 try:
-                    return self.send({"phones":phones()} if url.path=="/api/phones" else {"jobs":self.server.jobs.rows()})
+                    return self.send({"phones":phones()} if url.path=="/api/phones" else self.server.jobs.dashboard())
                 except RuntimeError as exc:
                     return self.send({"error":str(exc)},409)
             if url.path == "/api/models":
@@ -118,8 +118,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({"error":"无此路径"}, 404)
             pairs = parse_qsl(url.query, max_num_fields=16, errors="strict")
             args = dict(pairs)
-            if len(pairs) != len(args) or not args.keys() <= ALLOWED:
+            if len(pairs) != len(args) or not args.keys() <= ALLOWED|{"reuse"}:
                 raise ValueError("筛选参数重复或不受支持")
+            if "reuse" in args:
+                from gf_reuse import reuse
+                raw=args.pop("reuse")
+                if len(raw)>1500 or args.pop("scope","latest")!="latest":
+                    raise ValueError("复用计划无效")
+                plan=json.loads(raw)
+                if not isinstance(plan,dict):
+                    raise ValueError("复用计划无效")
+                return self.send(reuse(plan,**args))
             self.send(search(**args))
         except ValueError as exc:
             self.send({"error":str(exc)}, 400)
