@@ -94,7 +94,7 @@ class Device:
         self.adb = Probe(str(ADB),_serial.get())
         self.window = self.adb.focus()
         if self.window.split()[-1].split("/")[0] != PACKAGE:
-            raise RuntimeError("请将金鱼塘车源列表置于前台")
+            raise RuntimeError("请将车源应用的列表置于前台")
         self.filters = None
         self.history_path = DEFAULT_DB
         self.read_source = "detail"
@@ -206,7 +206,7 @@ class Device:
                     time.sleep(.15)
                     previous = None
                     continue
-                raise RuntimeError("未确认金鱼塘车源列表，已停止")
+                raise RuntimeError("未确认车源应用的列表，已停止")
             if self.expected_chips is not None and self.filters is None:
                 from gf_form import verify_chips
                 try:

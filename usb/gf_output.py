@@ -244,7 +244,7 @@ class Run:
         if self.items or self.year_range:
             export_csv(self.directory/"车源.csv", list(self.items.values()))
         if self.items:
-            self.batch.add(self.items.values(), "金鱼塘 USB 列表")
+            self.batch.add(self.items.values(), "GF USB 列表")
             self.batch.save()
         review = [{"screen":n, "text":t} for t,n in self.rejected.items()]
         review.extend(self.unrated)

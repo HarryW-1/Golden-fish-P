@@ -11,14 +11,14 @@ from pathlib import Path
 from gf_device import Device, phones, phone_session
 from gf_form import Form
 from gf_output import Run
-from gf_plan import validate, parse, year_label
+from gf_plan import collection_plan, parse, year_label
 from gf_sightings import DEFAULT_DB,connect
 from gf_feed import collect_prefix
 from collect import scan
 
 
 def execute(serial,plan,stop,update,db_path):
-    plan=validate(plan)
+    plan=collection_plan(plan)
     started=time.time_ns()
     start=time.monotonic()
     with phone_session(serial,stop):
@@ -109,6 +109,8 @@ class Queue:
             checkpoints=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='checkpoints'").fetchone()
             for r in rows:
                 r["plan"]=json.loads(r["plan"])
+                if r["state"] in ("queued","waiting","retry","running"):
+                    r["plan"]=collection_plan(r["plan"])
                 if checkpoints and r["run"] and r["plan"]["kind"]=="search":
                     saved=db.execute("SELECT filters FROM checkpoints WHERE run=?",(r["run"],)).fetchone()
                     if saved:
@@ -118,7 +120,7 @@ class Queue:
         return rows
 
     def add(self,serial,plan,minutes):
-        plan=validate(plan)
+        plan=collection_plan(plan)
         if type(minutes)!=int or minutes not in (0,15,30,60,120,240,720,1440):
             raise ValueError("请选择采集间隔")
         with closing(connect(self.path)) as db,db:
@@ -167,7 +169,7 @@ class Queue:
             db.execute("""UPDATE collection_jobs SET state='running',started=?,ended=NULL,heartbeat=?,
                 owner=?,count=0,screens=0,run='',message='正在核对手机',due=NULL WHERE id=?""",
                 (now,now,self.owner,row[0]))
-            return row[0],row[1],json.loads(row[2])
+            return row[0],row[1],collection_plan(json.loads(row[2]))
 
     def work(self,jid,serial,plan,stop):
         def progress(run,count,n):

@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
 
-from jinyutang import CARD_YEAR, MODEL, interpret
+from gf_layout import CARD_YEAR, MODEL, interpret
 from listings import BLOCKED, DISTANCE, PRICE, Batch, normalize
 
 ROOT = Path(__file__).resolve().parent
@@ -108,11 +108,11 @@ class Probe:
             m = re.search(r"mCurrentFocus=Window\{([^}\n]+)\}", data)
             if m and "/" in m[1]:
                 return m[1]
-        raise RuntimeError("未确认前台窗口。请解锁并打开金鱼塘，关闭分屏或弹窗。")
+        raise RuntimeError("未确认前台窗口。请解锁并打开车源应用，关闭分屏或弹窗。")
 
     def read(self, window):
         if self.focus() != window:
-            raise RuntimeError("前台窗口已改变，请回到金鱼塘重试。")
+            raise RuntimeError("前台窗口已改变，请回到车源应用重试。")
         raw = self.run("exec-out", "uiautomator", "dump", "/dev/stdout")
         if b"</hierarchy>" not in raw:
             # Some phones cannot write through /dev/stdout. Use a private,
@@ -223,18 +223,18 @@ def analyze(raw, package):
 
 
 def main():
-    print("\n金鱼塘 · USB 单屏文字检测\n只读取当前界面，不截图、不翻页、不点击。不会上传数据。")
+    print("\nGF · USB 单屏文字检测\n只读取当前界面，不截图、不翻页、不点击。不会上传数据。")
     OUTPUT.mkdir(parents=True, exist_ok=True)
     batch = Batch(OUTPUT)
     summary = OUTPUT / SUMMARY
     adb = locate_adb()
     while True:
         try:
-            print("\n请解锁手机，打开金鱼塘车源列表或详情，等页面加载完成。")
+            print("\n请解锁手机，打开车源应用的列表或详情，等页面加载完成。")
             phone = Probe(adb)
             window = phone.focus()
             print("当前应用", window.split()[-1].split("/")[0])
-            if input("确认是金鱼塘后按回车检测，输入 Q 退出：").strip().lower() == "q":
+            if input("确认是车源应用后按回车检测，输入 Q 退出：").strip().lower() == "q":
                 return
             print("正在读取一屏，通常需要几秒…")
             cars, message = phone.read(window)

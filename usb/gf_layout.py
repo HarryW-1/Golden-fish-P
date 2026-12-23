@@ -1,4 +1,4 @@
-"""Layout-aware reader for 金鱼塘. Coordinates are expressed in screen widths."""
+"""Layout-aware reader for GF. Coordinates are expressed in screen widths."""
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal

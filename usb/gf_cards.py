@@ -1,4 +1,4 @@
-"""Parse native 金鱼塘 accessibility cards without OCR or title dictionaries."""
+"""Parse native GF accessibility cards without OCR or title dictionaries."""
 import re
 import unicodedata
 from dataclasses import dataclass

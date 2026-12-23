@@ -191,7 +191,7 @@ function details(r){
       (r.published_at?'<p>详情发布时间 '+esc(r.published_at)+' · 已按更新时间定位</p>':'')+
       '<dl>'+items.map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')+'</dl>'+
     '<section class="phone"><b>'+(r.code?'车源编号 '+esc(r.code):'原始记录没有车源编号')+'</b>'+
-    '<p>手机请停在金鱼塘找车首页或列表。定位会切换至'+esc(r.city)+'，核对车型、年份和里程。若列表时间变晚，将先询问你是否打开。联系车商由你操作。</p>'+
+    '<p>手机请停在车源应用找车首页或列表。定位会切换至'+esc(r.city)+'，核对车型、年份和里程。若列表时间变晚，将先询问你是否打开。联系车商由你操作。</p>'+
     '<select aria-label="定位手机" id="locDevice"><option value="">单机自动选择 · 多机请指定</option></select><p role="status" id="phoneStatus"></p><div id="phoneActions"></div></section>'+
     '<p>按列表标价、里程和年款做乐观比较。车况、手续和在售状态尚未核实。</p>');
   phonePanel(r);

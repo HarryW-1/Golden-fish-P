@@ -1,4 +1,4 @@
-"""Operate only the verified 金鱼塘 home feed and save a bounded prefix separately."""
+"""Operate only the verified GF home feed and save a bounded prefix separately."""
 from dataclasses import replace
 import time
 from gf_cards import nodes, STAMP, overlap
@@ -17,7 +17,7 @@ def home(fields):
 
 def feed_tab(fields,name):
     if not home(fields):
-        raise RuntimeError("请将手机停在金鱼塘找车首页")
+        raise RuntimeError("请将手机停在车源应用找车首页")
     items=[only((n for n in fields if n.active and n.text==t),"首页"+t) for t in TABS]
     if any(a.rect[1]!=b.rect[1] or abs(a.rect[2]-b.rect[0])>2
            for a,b in zip(items,items[1:])) or items[0].rect[0]!=0:
@@ -31,7 +31,7 @@ def move_home(device,form,to_tabs=True):
         device.check()
         fields=form.read()
         if not home(fields):
-            raise RuntimeError("新到任务仅在金鱼塘找车首页执行，请返回首页")
+            raise RuntimeError("新到任务仅在车源应用找车首页执行，请返回首页")
         values=list(nodes(hierarchy(device.snapshot())))
         areas=[r for r,_,scroll in values if scroll and r[0]==0 and r[3]-r[1]>r[2]]
         if not areas:
@@ -72,7 +72,7 @@ def enter(device):
         device.adb.run("shell","input","keyevent","KEYCODE_BACK")
         time.sleep(.8)
     if not home(form.read()):
-        raise RuntimeError("请打开金鱼塘找车首页，关闭浮层")
+        raise RuntimeError("请打开车源应用找车首页，关闭浮层")
     form.city("全国")
     a=move_home(device,form)
     # Re-select even on a phone left on 新到 by the preceding job.

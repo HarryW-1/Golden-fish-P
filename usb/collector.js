@@ -26,7 +26,7 @@ function describe(p){
   const units={'车龄':'年','里程':'万公里','价格':'万','排量':'T/L','上牌年份':'年'};
   const [lo,hi]=p.model_year||[];
   const year=!p.model_year?'':lo===hi?lo+'款':!hi?lo+'款及以后':!lo?hi+'款及以前':lo+'–'+hi+'款';
-  return [p.city||'当前城市',p.query,year,...Object.entries(p.ranges).map(([k,v])=>k+' '+v.join('–')+units[k]),...Object.values(p.options)].filter(Boolean).join(' · ');
+  return [p.city||'当前城市',p.query,year,p.all_ages?'不限车龄':'',...Object.entries(p.ranges).map(([k,v])=>k+' '+v.join('–')+units[k]),...Object.values(p.options)].filter(Boolean).join(' · ');
 }
 function showPlan(){
   $('preview').hidden=false;

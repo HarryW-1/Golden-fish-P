@@ -1,4 +1,4 @@
-"""金鱼塘 search and custom filters. Only the dedicated automatic entry uses this."""
+"""GF search and custom filters. Only the dedicated automatic entry uses this."""
 from dataclasses import dataclass
 from decimal import Decimal
 import re
@@ -113,7 +113,7 @@ def listing_header(fields):
 
 def city_button(fields):
     if not listing(fields) or "默认排序" in labels(fields):
-        raise RuntimeError("请将金鱼塘停在找车首页或列表，关闭浮层")
+        raise RuntimeError("请将车源应用停在找车首页或列表，关闭浮层")
     top=only((n for n in fields if n.text=="筛选" and n.active),"筛选入口").rect[1]
     width=max(n.rect[2] for n in fields)
     return only((n for n in fields if n.active and not n.edit and n.rect[3]<=top
@@ -326,7 +326,7 @@ class Form:
                 self.tap(box)
         elif (panel(a) or not any(f.edit and f.focus and f.text in ("",query) for f in a)
               or ("历史搜索" not in labels(a) and not any(f.edit and f.text==query for f in a))):
-            raise RuntimeError("请从金鱼塘车源首页或车源列表开始")
+            raise RuntimeError("请从车源应用的首页或车源列表开始")
         a=self.wait(lambda s:any(f.edit and f.focus for f in s) and not listing(s),
                     "搜索框未获得焦点")
         if search_box(a).text==query:

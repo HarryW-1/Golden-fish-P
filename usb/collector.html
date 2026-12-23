@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>金鱼车源 · 采集控制台</title><link rel="stylesheet" href="/collector.css"><script defer src="/collector.js"></script></head>
+<title>goldenfish · 采集控制台</title><link rel="stylesheet" href="/collector.css"><script defer src="/collector.js"></script></head>
 <body>
 <header><div class="wrap bar">
-<a class="brand" href="/"><svg width="43" height="33" viewBox="0 0 54 40" aria-hidden="true"><path d="M0 2 17 14 31 4 53 19 34 34 17 26 0 38 7 20Z" fill="#ff8038"/><path d="M0 2 17 14 14 20L7 20Z" fill="#e65424"/><path d="M17 14 14 20 22 28 34 34Z" fill="#ffad63"/><circle cx="41" cy="18" r="2.5" fill="#153731"/></svg>金鱼车源</a>
+<a class="brand" href="/"><svg width="43" height="33" viewBox="0 0 54 40" aria-hidden="true"><path d="M0 2 17 14 31 4 53 19 34 34 17 26 0 38 7 20Z" fill="#ff8038"/><path d="M0 2 17 14 14 20L7 20Z" fill="#e65424"/><path d="M17 14 14 20 22 28 34 34Z" fill="#ffad63"/><circle cx="41" cy="18" r="2.5" fill="#153731"/></svg>goldenfish</a>
 <nav><a href="/">找车</a><b>采集</b></nav><span id="online">正在检测手机</span><button id="refresh">刷新设备</button></div></header>
 <main class="wrap">
 <div class="intro"><div><h1>采集控制台</h1><p>给每部手机安排任务。同一部手机依次执行，不同手机可以同时采集。</p></div>
@@ -14,7 +14,10 @@
 <label for="device">采集手机</label><select id="device"></select>
 <div id="feedFields"><label for="amount">每轮采集条数</label><input type="number" value="30" min="1" max="150" id="amount">
 <p class="note">每轮先选择全国，回读确认后重新进入「新到」。最近 24 小时的增量会参与找车。此模式只记录出现，不累计缺失。</p></div>
-<div id="queryFields" hidden><label for="command">采集指令</label>
+<div id="queryFields" hidden>
+<div class="preview"><b>全量采集默认仅采集车龄 7 年以内的车源（0–7 年）。</b>
+<p class="note">指定车龄、上牌年份或年款时按指令执行。需要全部车龄时，请写「不限车龄」。</p></div>
+<label for="command">采集指令</label>
 <textarea rows="3" maxlength="160" id="command" placeholder="采集南京两年内的奔驰C级，里程3万公里以内"></textarea>
 <div class="examples"><button>全国凯迪拉克CT6 25款之后的款</button><button>杭州宝马5系，5年内，价格26到28万</button><button>两年以内的奥迪A6L</button></div>
 <label for="model">指令解析</label><select id="model"><option value="">本地规则 · 免费</option><option value="deepseek">DeepSeek Flash · High</option><option value="terra">Terra</option></select>
@@ -24,7 +27,7 @@
 <p class="note" id="policy" hidden></p>
 <label id="yearOption" hidden><input type="checkbox" id="includeYear"> <span id="yearText"></span></label>
 <button id="submit" class="primary">启用定时采集</button><p id="message" role="status"></p>
-<p class="note">启用后立即执行首轮。请保留 GF 服务窗口，保持手机解锁并停在金鱼塘找车页。关闭网页不会停止任务。</p>
+<p class="note">启用后立即执行首轮。请保留 GF 服务窗口，保持手机解锁并停在车源应用找车页。关闭网页不会停止任务。</p>
 </section>
 <section class="queue"><div class="qhead"><h2>任务队列</h2><span id="poll">每 3 秒更新</span></div>
 <div id="tasks"></div>

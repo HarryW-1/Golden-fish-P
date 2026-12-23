@@ -1,4 +1,4 @@
-"""Guarded 金鱼塘 card -> detail -> card. No arbitrary coordinates or seller actions."""
+"""Guarded GF card -> detail -> card. No arbitrary coordinates or seller actions."""
 from collections import Counter
 from decimal import Decimal
 import re

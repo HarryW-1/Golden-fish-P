@@ -5,7 +5,7 @@ import java.util.TimerTask;
 
 // Compiles against Java 8 only. Android classes are provided by app_process.
 // Manual runs are read-only. The explicit "form" mode additionally permits
-// ACTION_SET_TEXT on a focused, bounds-matched non-password field in 金鱼塘.
+// ACTION_SET_TEXT on a focused, bounds-matched non-password field in the vehicle app.
 public final class GfReader {
     static boolean form;
     static Object focused;

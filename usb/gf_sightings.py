@@ -1,4 +1,4 @@
-"""Persistent 金鱼塘 detail reads, independent of batch completion or search success."""
+"""Persistent GF detail reads, independent of batch completion or search success."""
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
