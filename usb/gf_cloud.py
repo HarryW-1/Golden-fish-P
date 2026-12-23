@@ -185,6 +185,8 @@ def validate(intent, question, cities, manual):
         raise AIError("需求不够明确或存在无法核实的条件，请补充车型、预算或里程")
     f = {k:v for k,v in f.items() if v is not None and v!=""}
     basic = set(LIMITS)|{"series","badge","city"}
+    if not question:  # re-ranking previously validated results
+        basic.update(("body","interior"))
     if f.keys()-basic-{"terms","exclude_terms","year","model_year","age","drive","electric","priority"}:
         raise AIError("模型给出了不支持的条件，请简化需求")
     if "series" in f and f["series"]==5:
@@ -291,7 +293,13 @@ def ai_search(model, q, *, path=DB, scope="latest", sort="rank", send=transmit, 
     if not data:
         raise ValueError("没有已采集到底的本地车源，本次未调用 AI")
     cities=sorted({r["city"] for r in data if r["city"]})
+    import gf_colors
+    q,colors=gf_colors.extract(q)
     manual=parse("",cities,params)
+    for k,v in gf_colors.fields(colors).items():
+        if manual.get(k,v)!=v:
+            raise ValueError("文字与手动选择的颜色冲突")
+        manual[k]=v
     stats=dict(provider=spec.provider,model=spec.model,alias=model,calls=0,input_tokens=0,
                output_tokens=0,reasoning_tokens=0,warning="",steps=[],reviews=[])
     def finish():
@@ -378,7 +386,10 @@ def ai_search(model, q, *, path=DB, scope="latest", sort="rank", send=transmit, 
         return reviewed,"terra"
 
     try:
-        result,chosen=choose()
+        if not q and colors:
+            result,chosen=select(data,runs,cities,manual,sort),primary
+        else:
+            result,chosen=choose()
     except (AIError,ValueError) as exc:
         exc.stats=finish()
         raise

@@ -7,6 +7,7 @@ from decimal import Decimal
 import json
 from pathlib import Path
 import re
+import gf_colors
 import sqlite3
 import time
 from statistics import median
@@ -75,6 +76,7 @@ def describe(record, run, pos, fingerprint, filters):
     badge = badge[1] if badge and series == "a6" else ""
     age = re.search(r"(?:^|\s)(?:0-)?(\d+)年(?:以下|以内|内)?(?:\s|$)", filters)
     return dict(id=fingerprint, run=run, row=pos, title=record["title"],
+                body=record.get("body",""),interior=record.get("interior",""),
                 code=record.get("code",""), candidates=[],
                 year=record["year"], model_year=int(model_year or 0), km=record["km"],
                 price=record["price"], city=record["city"], time=record.get("timestamp", ""),
@@ -147,6 +149,11 @@ def inventory(path=DB, scope="latest", *, include_headers=False):
             for run,key,code in db.execute("SELECT run,fingerprint,code FROM phone_candidates ORDER BY checked_at DESC"):
                 links[run,key].append(code)
         tracked=exists(db,"gf_stock_links")
+        accidents={r[0] for r in db.execute("SELECT stock FROM gf_accidents")} if exists(db,"gf_accidents") else set()
+        detail_colors={code:(body,interior) for code,body,interior in db.execute(
+            "SELECT code,body,interior FROM gf_detail_colors")} if exists(db,"gf_detail_colors") else {}
+        known_colors={sid:(body,interior) for sid,body,interior in db.execute(
+            "SELECT stock,body,interior FROM gf_stock_colors")} if exists(db,"gf_stock_colors") else {}
         checks=checked_quotes(db)
         now=time.time()
         batch_times={}
@@ -154,9 +161,9 @@ def inventory(path=DB, scope="latest", *, include_headers=False):
         revisit=set()
         if tracked and scope!="history":
             revisit={r[0] for r in db.execute("SELECT DISTINCT last_run FROM gf_stock WHERE misses=? OR reopened=1",(wanted or 1,))}
-        sql="""SELECT o.position,o.fingerprint,o.payload,NULL,NULL,NULL,NULL,NULL,0,NULL FROM observations o"""
+        sql="""SELECT o.position,o.fingerprint,o.payload,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL FROM observations o"""
         if tracked:
-            sql="""SELECT o.position,o.fingerprint,o.payload,s.misses,s.first_miss,s.second_miss,s.last_run,s.last_key,s.reopened,s.code
+            sql="""SELECT o.position,o.fingerprint,o.payload,s.misses,s.first_miss,s.second_miss,s.last_run,s.last_key,s.reopened,s.code,s.id
                    FROM observations o LEFT JOIN gf_stock_links l ON l.run=o.run AND l.fingerprint=o.fingerprint
                    LEFT JOIN gf_stock s ON s.id=l.stock"""
         deltas={}
@@ -196,7 +203,7 @@ def inventory(path=DB, scope="latest", *, include_headers=False):
                 selected[-1].update(model_delta=run in deltas,header=json.loads(saved[0]) if saved else filters.split(),
                                     raw_filters=filters,older=older,
                                     uncertain=bool(re.search(r"缺年款待复核 [1-9]|续采|未核实|不确定项",status)))
-            for pos,key,payload,misses,first,second,last,latest_key,reopened,stock_code in db.execute(
+            for pos,key,payload,misses,first,second,last,latest_key,reopened,stock_code,stock_id in db.execute(
                     sql+" WHERE o.run=? ORDER BY o.position",(run,)):
                 misses=misses or 0
                 if wanted and (misses!=wanted or last!=run or latest_key!=key):
@@ -205,6 +212,15 @@ def inventory(path=DB, scope="latest", *, include_headers=False):
                         or (latest_key and key!=latest_key)):
                     continue
                 item=describe(json.loads(payload), run, pos, key, filters)
+                if stock_id in known_colors:
+                    body,interior=known_colors[stock_id]
+                    item["body"]=item["body"] or body
+                    item["interior"]=item["interior"] or interior
+                if (item["code"] or stock_code) in detail_colors:
+                    body,interior=detail_colors[item["code"] or stock_code]
+                    item["body"]=body or item["body"]
+                    item["interior"]=interior or item["interior"]
+                item["accident"]=stock_id in accidents
                 label=["有采集记录","首次缺失 · 待核","连续两次缺失 · 推定下架"][misses]
                 if reopened:
                     label="已在手机重新核实"
@@ -249,7 +265,9 @@ def parse(q, cities, params):
     text = re.sub(r"[,，、。!！?？]", " ", text)
     if re.search(r"不要|排除|除了|不含|或者|以上|至少|起步|大于|左右|附近|[<>]", text):
         raise ValueError("暂不支持排除、近似或多选条件。请用下方筛选栏设置范围。")
-    filters, terms = {}, []
+    text,colors=gf_colors.extract(text)
+    text=text.replace("全国"," ")
+    filters, terms = gf_colors.fields(colors), []
 
     def put(key, val):
         if key in filters and filters[key] != val:
@@ -305,6 +323,10 @@ def parse(q, cities, params):
             continue
         if key in LIMITS:
             limit(key, value)
+        elif key in ("body","interior"):
+            if value not in gf_colors.OPTIONS["车身颜色" if key=="body" else "内饰颜色"]:
+                raise ValueError("请选择支持的外观或内饰颜色")
+            put(key,value)
         elif key == "city":
             put("city", str(value))
         elif key == "series" and value in SERIES:
@@ -321,7 +343,7 @@ def parse(q, cities, params):
 
 
 def matches(row, f):
-    for key in ("series", "badge", "city", "year", "model_year"):
+    for key in ("series", "badge", "city", "year", "model_year", "body", "interior"):
         if key in f and row[key] != f[key]:
             return False
     for key in LIMITS:
@@ -353,11 +375,14 @@ def rank(rows):
     for r in rows:
         groups[peer_key(r)].append(r)
     for pool in groups.values():
-        good = [r for r in pool if not r["review"]]
+        good = [r for r in pool if not r["review"] and not r.get("accident")]
         fields = [("price", .60), ("km", .25), ("model_year", -.15)]
         metrics = {k:sorted(r[k] for r in good) for k, _ in fields}
         mid = median(metrics["price"]) if len(good) >= 3 else None
         for r in pool:
+            if r.get("accident"):
+                r.update(peers=0,median=None,saving=None,caution="",score=None)
+                continue
             cost = 0
             for k, weight in fields:
                 ordered = metrics[k]
@@ -395,15 +420,15 @@ def select(data, runs, cities, filters, sort="rank"):
     priority = filters.get("priority", "rank")
     if priority != "rank":
         keys = {"km":"km", "price":"price", "year":"model_year"}
-        eligible = [r for r in rows if not r["review"]]
+        eligible = [r for r in rows if r["score"] is not None]
         eligible.sort(key=lambda r:r[keys[priority]], reverse=priority=="year")
         picks = eligible[:3]
-        rows = eligible + [r for r in rows if r["review"]]
+        rows = eligible + [r for r in rows if r["score"] is None]
     if sort != "rank":
         rows.sort(key=lambda r:r[sort], reverse=sort in ("year","time"))
     family = filters.get("series")
     counts = {s:sum(r["series"]==s for r in unique.values()) for s in SERIES}
-    prices = [r["price"] for r in rows if not r.get("misses") and not r.get("stale")]
+    prices = [r["price"] for r in rows if not r.get("misses") and not r.get("stale") and not r.get("accident")]
     return dict(filters=filters, total=len(rows), inventory=len(unique), runs=runs,
                 series_counts=counts, series_name=SERIES.get(family), cities=cities,
                 review=sum(bool(r["review"]) for r in rows),

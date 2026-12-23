@@ -9,11 +9,12 @@ import threading
 import webbrowser
 from urllib.parse import parse_qsl, urlsplit
 
-from gf_finder import search, LIMITS
+from gf_finder import search, LIMITS, inventory, select
+from gf_availability import set_accident
 from gf_locate import locate
 from gf_device import phones
 from gf_jobs import Queue
-from gf_cloud import AIError, Clarify, MODES, ai_search, models
+from gf_cloud import AIError, Clarify, MODES, ai_search, models, validate
 
 
 ASSETS = {"/": ("finder.html", "text/html"),
@@ -22,7 +23,7 @@ ASSETS = {"/": ("finder.html", "text/html"),
           "/collector.css": ("collector.css", "text/css"),
           "/finder.js": ("finder.js", "text/javascript"),
           "/finder.css": ("finder.css", "text/css")}
-ALLOWED = set(LIMITS) | {"q", "sort", "scope", "city", "series", "badge"}
+ALLOWED = set(LIMITS) | {"q", "sort", "scope", "city", "series", "badge", "body", "interior"}
 AI_LOCK = threading.Lock()
 
 
@@ -51,10 +52,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         phone=self.path=="/api/locate"
         tasks=self.path=="/api/collect"
-        if (not self.allowed() or self.headers.get("X-GF-Action") != ("collect" if tasks else "locate" if phone else "search")
-                or ((tasks or phone) and not self.headers.get("Origin"))):
+        mark=self.path=="/api/accident"
+        rerank=self.path=="/api/rerank"
+        action="collect" if tasks else "locate" if phone else "accident" if mark else "search"
+        if (not self.allowed() or self.headers.get("X-GF-Action") != action
+                or ((tasks or phone or mark or rerank) and not self.headers.get("Origin"))):
             return self.send({"error":"需要本机找车页面提交"},403)
-        if not phone and not tasks and self.path != "/api/ai-search":
+        if not (phone or tasks or mark or rerank) and self.path != "/api/ai-search":
             return self.send({"error":"无此路径"},404)
         if self.headers.get_content_type()!="application/json":
             return self.send({"error":"只接受 JSON 请求"},415)
@@ -64,6 +68,17 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请求长度有误")
             self.connection.settimeout(10)
             args=json.loads(self.rfile.read(length))
+            if mark:
+                return self.send(set_accident(args,self.server.jobs.path))
+            if rerank:
+                # Reuse the previously parsed AI conditions without billing another request.
+                if (not isinstance(args,dict) or set(args)!={"filters","scope"}
+                        or not isinstance(args["scope"],str)):
+                    raise ValueError("请重新核对筛选条件")
+                data,runs=inventory(self.server.jobs.path,args["scope"])
+                cities=sorted({r["city"] for r in data if r["city"]})
+                criteria=validate({"filters":args["filters"]},"",cities,{})
+                return self.send(select(data,runs,cities,criteria))
             if tasks:
                 return self.send(self.server.jobs.handle(args))
             if phone:
@@ -113,7 +128,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(models())
             if url.path in ASSETS:
                 name, mime = ASSETS[url.path]
-                return self.send(Path(__file__).with_name(name).read_bytes(), mime=mime)
+                content=asset(name)
+                return self.send(content, mime=mime)
             if url.path != "/api/search":
                 return self.send({"error":"无此路径"}, 404)
             pairs = parse_qsl(url.query, max_num_fields=16, errors="strict")
@@ -138,6 +154,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send({"error":"无法读取本地文件，请检查程序和采集数据库。"}, 500)
 
 
+def asset(name):
+    content=Path(__file__).with_name(name).read_bytes()
+    if name in ("finder.html","collector.html"):
+        from gf_colors import OPTIONS
+        for key,colors in OPTIONS.items():
+            tags="".join("<option>"+v+"</option>" for v in colors)
+            content=content.replace(("<!--"+key+"-->").encode(),tags.encode())
+    return content
+
+
 def same_app(port):
     """Reopen this app on a second double-click. Do not open an unrelated service."""
     client = HTTPConnection("127.0.0.1", port, timeout=1)
@@ -148,7 +174,7 @@ def same_app(port):
         client.close()
         client.request("GET", "/")
         page = client.getresponse()
-        expected = Path(__file__).with_name("finder.html").read_bytes()
+        expected = asset("finder.html")
         return page.status == 200 and page.read(len(expected)+1) == expected
     except (OSError, HTTPException):
         return False

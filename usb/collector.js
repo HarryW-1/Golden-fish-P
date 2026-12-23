@@ -26,7 +26,7 @@ function describe(p){
   const units={'车龄':'年','里程':'万公里','价格':'万','排量':'T/L','上牌年份':'年'};
   const [lo,hi]=p.model_year||[];
   const year=!p.model_year?'':lo===hi?lo+'款':!hi?lo+'款及以后':!lo?hi+'款及以前':lo+'–'+hi+'款';
-  return [p.city||'当前城市',p.query,year,p.all_ages?'不限车龄':'',...Object.entries(p.ranges).map(([k,v])=>k+' '+v.join('–')+units[k]),...Object.values(p.options)].filter(Boolean).join(' · ');
+  return [p.city||'当前城市',p.query,year,p.all_ages?'不限车龄':'',...Object.entries(p.ranges).map(([k,v])=>k+' '+v.join('–')+units[k]),...Object.entries(p.options).map(([k,v])=>(k==='车身颜色'?'外观颜色':k)+' '+v),p.read_colors?'逐车核对详情颜色':''].filter(Boolean).join(' · ');
 }
 let lookupId=0;
 async function lookupLocal(){
@@ -91,6 +91,7 @@ function mode(value){
 }
 $('feed').onclick=()=>mode(true);$('query').onclick=()=>mode(false);
 $('refresh').onclick=devices;
+for(const id of ['body','interior','readColors'])$(id).onchange=reset;
 $('command').oninput=reset;$('model').onchange=reset;$('interval').onchange=update;
 document.querySelectorAll('.examples button').forEach(b=>b.onclick=()=>{$('command').value=b.textContent;reset()});
 $('submit').onclick=async()=>{
@@ -99,7 +100,7 @@ $('submit').onclick=async()=>{
   busy=true;update();message();
   try{
     if(!feed&&!plan){
-      const response=await api({action:'preview',text:$('command').value,model:$('model').value});
+      const response=await api({action:'preview',text:$('command').value,model:$('model').value,body:$('body').value,interior:$('interior').value,read_colors:$('readColors').checked});
       if(current!==version)return;
       if(response.plan.kind!=='search')throw Error('按车型采集需要一个车系。要采集新到车源，请切换到「全国新到」。');
       plan=response.plan;

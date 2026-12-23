@@ -33,6 +33,7 @@ def setup(db):
             db.execute("ALTER TABLE listing_sightings ADD COLUMN "+field+" TEXT")
     db.execute("""CREATE INDEX IF NOT EXISTS sightings_by_number
                   ON listing_sightings(code,checked_utc,event)""")
+    db.execute("CREATE INDEX IF NOT EXISTS sightings_by_card ON listing_sightings(card_key,code)")
     db.execute("""CREATE VIEW IF NOT EXISTS listing_numbers AS
         SELECT code, count(*) AS recorded_checks, min(checked_utc) AS first_check_utc,
         max(checked_utc) AS last_check_utc,
@@ -68,6 +69,24 @@ def save(path,code,car,source,times=(None,None)):
             detail(db,code,car)
     except (OSError,sqlite3.Error) as exc:
         raise RuntimeError(f"读到车源编号 {code}，本机写入失败，已停止，请检查数据库") from exc
+
+
+def save_colors(path,code,car,colors):
+    """Commit detail evidence before Back, even if a later card interrupts the scan."""
+    from gf_availability import exists,remember_colors,stamp
+    with closing(connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS gf_detail_colors(
+            code TEXT PRIMARY KEY,body TEXT,interior TEXT)""")
+        db.execute("""INSERT INTO gf_detail_colors VALUES (?,?,?)
+            ON CONFLICT(code) DO UPDATE SET
+            body=coalesce(nullif(excluded.body,''),body),
+            interior=coalesce(nullif(excluded.interior,''),interior)""",
+            (code,colors.get("body",""),colors.get("interior","")))
+        if exists(db):
+            row=db.execute("SELECT id FROM gf_stock WHERE code=?",(code,)).fetchone()
+            if row:
+                remember_colors(db,row[0],replace(car,**colors),stamp())
 
 
 def card_candidates(db):

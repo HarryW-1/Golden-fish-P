@@ -75,3 +75,6 @@ summary{cursor:pointer;color:var(--green);font-weight:600}
 .job p.error{color:#a83d19}
 @media(max-width:480px){.lane .job{padding:10px}.jobtop{gap:6px}.job h3{font-size:14px}.jobfoot button{padding:4px 8px}}
 .movable{user-select:none}.grip{touch-action:none;cursor:grab}.dragging{cursor:grabbing}
+
+.colors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.colors select{margin-top:7px;width:100%}

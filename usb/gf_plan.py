@@ -1,6 +1,7 @@
 """Parse Chinese collection requests into a small, validated set of phone operations."""
 import re
 import unicodedata
+import gf_colors
 from gf_form import query_text, ranges_for, CATEGORIES
 
 BLOCK=re.compile(r"联系|付款|交易|私信|打电话|微信|转账|下单|登录|验证码|密钥|删除|安装|卸载|执行|脚本|https?://|\d{10,}",re.I)
@@ -58,7 +59,7 @@ def validate(raw):
     if not isinstance(raw,dict) or raw.get("kind") not in ("feed","search"):
         raise ValueError("没识别出单个采集任务，请写清车型或新到页")
     feed=raw["kind"]=="feed"
-    if raw.keys()-({"kind","count","city"} if feed else {"kind","query","city","ranges","options","model_year","all_ages"}):
+    if raw.keys()-({"kind","count","city"} if feed else {"kind","query","city","ranges","options","model_year","all_ages","read_colors"}):
         raise ValueError("指令中有不支持的条件，请拆成单个任务")
     city=raw.get("city","")
     if not isinstance(city,str) or (city and (not re.fullmatch(r"[\u3400-\u9fff·]{2,15}",city) or BLOCK.search(city))):
@@ -78,6 +79,11 @@ def validate(raw):
     if _MODEL_YEAR.search(q):
         raise ValueError("车型搜索词中仍有年款，请将车型和年款分开书写")
     plan=dict(kind="search",query=query_text(q),city=city,ranges=ranges_for(ranges),options=options)
+    if "read_colors" in raw:
+        if type(raw["read_colors"])!=bool:
+            raise ValueError("请核对详情颜色选项")
+        if raw["read_colors"]:
+            plan["read_colors"]=True
     if "all_ages" in raw:
         if type(raw["all_ages"])!=bool:
             raise ValueError("不限车龄参数无效")
@@ -150,13 +156,12 @@ def _local(s):
         t=re.sub(r"(?:"+lead+r")?(?:不超过|最多|小于)?(\d+(?:\.\d+)?)"+u+r"(?:车龄)?(?:以内|以下|内)",lambda m:add(k,"0",m[1]),t)
         t=re.sub(r"(?:"+lead+r")(?:不超过|最多|小于)(\d+(?:\.\d+)?)"+u,lambda m:add(k,"0",m[1]),t)
     t=t.replace("\u200b","")
-    for k in ("车身颜色","热门筛选"):
-        for v in sorted(CATEGORIES[k],key=len,reverse=True):
-            if v in t:
-                if k in options:
-                    raise ValueError("只能选择一种"+k)
-                options[k]=v
-                t=t.replace(v,"")
+    for v in sorted(CATEGORIES["热门筛选"],key=len,reverse=True):
+        if v in t:
+            if "热门筛选" in options:
+                raise ValueError("只能选择一种热门筛选")
+            options["热门筛选"]=v
+            t=t.replace(v,"")
     if re.search("以内|以下|公里|万|预算|定时|每天|每小时|或|以及|新到|分别|不要|排除|年|和|加上|至少|最多|大于|小于|低于|高于",t):
         raise ValueError("本地规则没有完整理解，请改用示例格式或 AI 解析")
     t={"A6":"奥迪A6L","A6L":"奥迪A6L","奥迪A6":"奥迪A6L","5系":"宝马5系","C级":"奔驰C级"}.get(t.upper(),t)
@@ -166,8 +171,13 @@ def _local(s):
 
 
 def local(s):
-    rest,bounds=extract_year(s)
+    rest,colors=gf_colors.extract(s)
+    rest,bounds=extract_year(rest)
     value=_local(rest)
+    if colors:
+        if value["kind"]!="search":
+            raise ValueError("颜色筛选需要指定车型")
+        value["options"].update(colors)
     if bounds:
         value["model_year"]=bounds
     return validate(value)
@@ -180,7 +190,14 @@ def parse(text,model="",*,notices=None):
     if BLOCK.search(text):
         raise ValueError("仅接受车源采集条件，请勿输入联系方式或其他操作")
     clean,n=re.subn(r"不限车龄|车龄不限|不限制车龄|全部车龄|所有车龄", " ",text)
+    clean,colors=gf_colors.extract(clean)
     plan=_parse(clean.strip(),model,notices)
+    if colors and plan["kind"]!="search":
+        raise ValueError("颜色筛选需要指定车型")
+    if plan["kind"]=="search":
+        for k in gf_colors.OPTIONS:
+            plan["options"].pop(k,None)
+        plan["options"].update(colors)
     if model and plan["kind"]=="search":
         if "全国" in clean:
             plan["city"]="全国"

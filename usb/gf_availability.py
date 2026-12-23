@@ -4,6 +4,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
 import json
+import re
 import time
 import uuid
 
@@ -17,6 +18,31 @@ def exists(db, table="gf_stock"):
 
 def stamp():
     return datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+
+
+def set_accident(args,path):
+    """Resolve a displayed snapshot to its persistent listing, never by title alone."""
+    from gf_sightings import connect
+    if (not isinstance(args,dict) or set(args)!={"run","id","marked"}
+            or type(args["marked"]) is not bool
+            or not isinstance(args["run"],str) or not re.fullmatch(r"\d{8}_\d{6}_\d{6}",args["run"])
+            or not isinstance(args["id"],str) or not re.fullmatch("[a-f0-9]{64}",args["id"])):
+        raise ValueError("车源标记参数无效")
+    with closing(connect(path)) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        setup(db)
+        match=db.execute("""SELECT l.stock FROM gf_stock_links l JOIN runs r ON r.run=l.run
+            WHERE l.run=? AND l.fingerprint=? AND (r.status LIKE '已到底%' OR r.status LIKE '增量完成%')""",
+            (args["run"],args["id"])).fetchone()
+        if not match:
+            raise ValueError("找不到对应车源，请刷新后重试")
+        db.execute("""CREATE TABLE IF NOT EXISTS gf_accidents(
+            stock INTEGER PRIMARY KEY REFERENCES gf_stock(id), marked_at TEXT NOT NULL)""")
+        if args["marked"]:
+            db.execute("INSERT OR IGNORE INTO gf_accidents VALUES(?,?)",(match[0],stamp()))
+        else:
+            db.execute("DELETE FROM gf_accidents WHERE stock=?",match)
+        return {"marked":args["marked"]}
 
 
 def series(text):
@@ -90,6 +116,20 @@ def restore(db,sid,ref,now,reason):
     return before
 
 
+def remember_colors(db,sid,car,run):
+    if not (car.body or car.interior):
+        return
+    db.execute("""CREATE TABLE IF NOT EXISTS gf_stock_colors(
+        stock INTEGER PRIMARY KEY REFERENCES gf_stock(id), body TEXT, interior TEXT,
+        body_run TEXT, interior_run TEXT)""")
+    db.execute("""INSERT INTO gf_stock_colors VALUES (?,?,?,?,?)
+        ON CONFLICT(stock) DO UPDATE SET
+        body=CASE WHEN excluded.body_run>body_run THEN excluded.body ELSE body END,
+        interior=CASE WHEN excluded.interior_run>interior_run THEN excluded.interior ELSE interior END,
+        body_run=max(body_run,excluded.body_run), interior_run=max(interior_run,excluded.interior_run)""",
+        (sid,car.body,car.interior,run if car.body else "",run if car.interior else ""))
+
+
 def observe(db,run,key,car,query,now,unique=True):
     sig=signature(car)
     sid=resolve(db,car,car.code,unique and not car.occurrence)
@@ -104,6 +144,7 @@ def observe(db,run,key,car,query,now,unique=True):
                    model=coalesce(nullif(?,''),model),last_run=?,last_key=?,reopened=0
                    WHERE id=? AND last_run<=?""",
                    (car.code or None,sig,car.timestamp,query,run,key,sid,run))
+    remember_colors(db,sid,car,run)
     db.execute("INSERT INTO gf_stock_links VALUES (?,?,?)",(run,key,sid))
     return sid,before
 

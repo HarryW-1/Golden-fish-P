@@ -2,6 +2,8 @@
 
 ## GF 真机采集版（独立目录）
 
+本版支持外观颜色和内饰颜色独立筛选，按车型采集时可勾选逐车核对详情颜色。输入「白外黑内」表示白色车身和黑色内饰。详情仅提供车身颜色时，内饰保留未知。标记为事故车的记录不参与推荐和比价，仍可查看并撤销标记。[回到本次更新前的 GF](https://github.com/HarryW-1/Golden-fish-P/tree/3ce941c073c95c3549ea1096ea4de52fa5ffe624/usb)
+
 [程序与说明](usb/GF采集说明.md) · [独立程序目录](usb/)
 
 将仓库中的 `usb/` 整个目录取出，使用独立目录运行。从便携版复制 `runtime/`，并在该目录准备 `platform-tools/adb.exe`。使用系统 Python 3.12+ 时也可直接运行 `python -X utf8 auto_search.py`。双击 `search-usb.bat` 自动搜索或 `collect-usb.bat` 手动筛选后采集。记录保存在本地 `output/runs/`。下方旧版便携包和更新器保持独立。

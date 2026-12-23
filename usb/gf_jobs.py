@@ -16,6 +16,7 @@ from gf_output import Run
 from gf_plan import collection_plan, parse, year_label
 from gf_sightings import DEFAULT_DB,connect
 from gf_feed import collect_prefix
+from gf_numbers import finish_numbers
 from collect import scan
 
 
@@ -90,6 +91,8 @@ def execute(serial,plan,stop,update,db_path,*,full_days=4,set_mode=None):
                             raise RuntimeError("新到增量未通过数量或解析核验，保留上次采集时间")
                         run.delta_base=decision.base
                         result="增量完成，新到标签"+result
+            if not feed:
+                result+=finish_numbers(device,run)
             if bounds:
                 scanned=len(run.items)+run.merged
                 run.keep_model_year(bounds)
@@ -377,6 +380,17 @@ class Queue:
         if action=="preview":
             notices=[]
             plan=parse(args.get("text"),args.get("model",""),notices=notices)
+            if plan["kind"]=="search":
+                from gf_colors import FIELDS
+                for k,name in FIELDS.items():
+                    v=args.get(name,"")
+                    if v:
+                        if plan["options"].get(k,v)!=v:
+                            raise ValueError(k+"与采集指令冲突，请核对")
+                        plan["options"][k]=v
+                if args.get("read_colors"):
+                    plan["read_colors"]=args["read_colors"]
+                plan=collection_plan(plan)
             return {"plan":plan,"notice":"".join(notices),"policy":stock.policy(plan)}
         if action=="add":
             serial=args.get("serial")

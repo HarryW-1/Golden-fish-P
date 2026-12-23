@@ -3,6 +3,7 @@ from collections import Counter
 from datetime import date
 from decimal import Decimal
 import re
+import gf_colors
 
 from gf_cards import YEAR
 from gf_finder import DB, compact, inventory, parse, select
@@ -19,7 +20,7 @@ def describe_plan(p):
 
 def source_info(run):
     header=run["header"]
-    source=dict(city=header[0] if header else "",query="",ranges={},chips=set(),
+    source=dict(city=header[0] if header else "",query="",ranges={},chips=set(),colors={},
                 eligible=False,year=run["run"][:4])
     if (run["incremental"] and not run.get("model_delta")) or "筛选" not in header or "重置" not in header:
         return source
@@ -42,6 +43,10 @@ def source_info(run):
     for label in chips[1:]:
         if label=="新到" and run.get("model_delta"):
             continue
+        key,sep,value=label.partition("=")
+        if sep and key in gf_colors.OPTIONS and value in gf_colors.OPTIONS[key]:
+            source["colors"][key]=value
+            continue
         label=compact(label)
         m=re.fullmatch(r"(?:(\d+(?:\.\d+)?)[-~至–])?(\d+(?:\.\d+)?)(万公里|万元?|年|t/l|t|l)(以下|以内)?",label)
         if not m or not (m[1] or m[4]):
@@ -63,6 +68,8 @@ def covers(source,p,bounds):
     if (not source["eligible"] or source["query"]!=compact(p["query"]) or
             not p["city"] or source["city"] not in ("全国",p["city"]) or source["chips"]):
         return False
+    if source["colors"]!=p["options"]:
+        return False
     if "车龄" in bounds and source["year"]!=str(date.today().year):
         return False
     return all(k in bounds and inside(bounds[k],limits) for k,limits in source["ranges"].items())
@@ -80,6 +87,8 @@ def match(row,source,p,bounds):
     if source.get("mixed") or not is_model(row,source,compact(p["query"])):
         return False
     if p["city"] and p["city"]!="全国" and p["city"]!=row["city"]:
+        return False
+    if any(row[k]!=v for k,v in gf_colors.fields(p["options"]).items()):
         return False
     for kind,limits in bounds.items():
         if kind=="车龄":
@@ -117,7 +126,7 @@ def reuse(plan,*,path=DB,sort="rank",q="",**params):
     sources={r["run"]:source_info(r) for r in runs}
     # Legacy cards have no reliable body/interior colour or vehicle category.
     # Never silently drop a condition that cannot be verified.
-    blocked=bool(p["options"])
+    blocked=bool(p["options"].keys()-gf_colors.OPTIONS.keys())
     covering=next((r for r in runs if not blocked and covers(sources[r["run"]],p,bounds)),None)
     candidates=[] if blocked else [r for r in rows if match(r,sources[r["run"]],p,bounds)]
     used={r["run"] for r in candidates}

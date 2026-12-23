@@ -6,9 +6,14 @@ import time
 from datetime import datetime
 
 from gf_cards import nodes, parse_page, overlap, STAMP, MILEAGE, YEAR
-from gf_sightings import save
+from gf_sightings import save,save_colors
+from gf_colors import detail_values
 from listings import normalize
 from ui_probe import hierarchy
+
+
+class CardMoved(RuntimeError):
+    """Only raised before any tap, so the caller can safely defer the row."""
 
 
 def signature(c):
@@ -75,7 +80,7 @@ def unchanged(a,b):
 def title_point(root, page, i):
     fresh = parse_page(root)
     if not unchanged(page,fresh) or not fits(fresh,i):
-        raise RuntimeError("车源位置变化或卡片被截断，未点击")
+        raise CardMoved("车源位置变化或卡片被截断，未点击")
     car = fresh.cars[i]
     left,top,right,bottom = fresh.area
     y, end = fresh.positions[i]
@@ -98,6 +103,35 @@ def title_point(root, page, i):
     return x,cy
 
 
+def read_detail_colors(device,root,car,code):
+    values=list(nodes(root))
+    colors=detail_values(values)
+    if colors:
+        return colors
+    width=max(r[2] for r,_,_ in values)
+    bottom=max(r[3] for r,_,_ in values)
+    if bottom<1.65*width or detail_code(root,car)!=code:
+        return {}
+    def scroll(start,end):
+        device.check()
+        x=str(round(width*.44))
+        device.adb.run("shell","input","swipe",x,str(round(bottom*start)),
+                       x,str(round(bottom*end)),"560")
+        time.sleep(.65)
+        device.check()
+        current=hierarchy(device.snapshot())
+        if not any(t=="车源详情" for _,t,_ in nodes(current)):
+            raise RuntimeError("详情页已改变，已停止读取颜色")
+        return current
+    current=scroll(.69,.34)
+    colors=detail_values(list(nodes(current)))
+    if detail_code(current,car)!=code:
+        current=scroll(.29,.81)
+    if detail_code(current,car)!=code:
+        raise RuntimeError("未能再次核实车源编号，未绑定颜色")
+    return colors
+
+
 def open_card(device,page,i):
     # Fast scrolling admits small residual motion. Wait until the same rows
     # are stationary using a stricter threshold before any title tap.
@@ -106,14 +140,14 @@ def open_card(device,page,i):
             time.sleep(.30)
             stationary=device.read()
             if stationary.keys != page.keys or stationary.filters != page.filters:
-                raise RuntimeError("车源顺序改变，未点击")
+                raise CardMoved("车源顺序改变，未点击")
             page=stationary
         device.check()
         root=hierarchy(device.snapshot())
         if not device.proc or unchanged(page,parse_page(root)):
             break
     else:
-        raise RuntimeError("车源位置持续变化，未点击")
+        raise CardMoved("车源位置持续变化，未点击")
     x,y = title_point(root,page,i)
     device.adb.run("shell","input","tap",str(x),str(y))
     time.sleep(.45)
@@ -124,7 +158,15 @@ def open_card(device,page,i):
         root=hierarchy(device.snapshot())
         code=detail_code(root,car)
         if code and last == code:
-            save(device.history_path,code,car,device.read_source,detail_times(root))
+            times=detail_times(root)
+            if device.read_source=="collect" and "最新发布" in page.filters and times[0] and times[0]!=car.timestamp:
+                raise RuntimeError("详情发布时间与目标卡片不符，未绑定编号")
+            save(device.history_path,code,car,device.read_source,times)
+            if getattr(device,"read_colors",False) is True:
+                colors=read_detail_colors(device,root,car,code)
+                if colors:
+                    save_colors(device.history_path,code,car,colors)
+                    device.detail_colors[code]=colors
             return code
         last = code
         time.sleep(.15)

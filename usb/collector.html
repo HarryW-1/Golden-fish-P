@@ -20,6 +20,13 @@
  <label for="command">采集指令</label>
 <textarea rows="3" maxlength="160" id="command" placeholder="采集南京两年内的奔驰C级，里程3万公里以内"></textarea>
 <div class="examples"><button>全国凯迪拉克CT6 25款之后的款</button><button>杭州宝马5系，5年内，价格26到28万</button><button>两年以内的奥迪A6L</button></div>
+<div class="colors">
+<label>外观颜色<select id="body"><option value="">不限</option><!--车身颜色--></select></label>
+<label>内饰颜色<select id="interior"><option value="">不限</option><!--内饰颜色--></select></label>
+</div>
+<p class="note">也可直接写「白外黑内」。只写「白色」按外观筛选。内饰菜单中的双色只指内饰。</p>
+<label class="hold"><input type="checkbox" id="readColors"> 逐车核对详情颜色（较慢）</label>
+<p class="note">默认只记录已筛选的颜色。勾选后会打开普通车源详情，读取车身和内饰，未核实的字段保留未知。</p>
 <label for="model">指令解析</label><select id="model"><option value="">本地规则 · 免费</option><option value="deepseek">DeepSeek Flash · High</option><option value="terra">Terra</option></select>
 <p id="cost" class="note"></p>
 <label for="fullDays">全量采集周期</label>

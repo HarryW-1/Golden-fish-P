@@ -5,7 +5,8 @@ import re
 import time
 from collections import Counter
 
-from gf_cards import PACKAGE, RECT, SORT_NAMES
+from gf_colors import OPTIONS as COLORS, fields as color_fields
+from gf_cards import overlap, PACKAGE, RECT, SORT_NAMES
 from gf_device import FieldChanged
 from listings import BLOCKED, normalize
 from ui_probe import hierarchy
@@ -13,8 +14,7 @@ from ui_probe import hierarchy
 # UI units. Keep both bounds explicit, in particular a zero lower bound.
 UNITS = {"车龄":"年", "价格":"万", "里程":"万公里", "排量":"T/L", "上牌年份":"年"}
 CATEGORIES = {
-    "车身颜色": ("黑色","白色","银白色","红色","蓝色","银色","灰色","绿色","棕色","黄色","橙色","紫色","金色","香槟色","咖啡色"),
-    "内饰颜色": ("黑色","白色","红色","灰色","米色","棕色","蓝色","橙色","咖啡色"),
+    **COLORS,
     "车辆类型": ("轿车","越野车/SUV","商务车/MPV","跑车","皮卡","面包车","客车","货车","房车","敞篷","轿跑车","新能源","旅行车","掀背"),
     "热门筛选": ("降价","检测报告","在店","寄售车","保障金车源"),
 }
@@ -123,7 +123,21 @@ def city_button(fields):
 def city_box(fields):
     if "地区选择" not in labels(fields) or listing_header(fields):
         raise RuntimeError("已离开地区选择")
-    return only((n for n in fields if n.active and n.edit and n.rect[0]==0),"城市搜索框")
+    width=max(n.rect[2] for n in fields)
+    return only((n for n in fields if n.active and n.edit and n.rect[0]<=.08*width
+                 and n.rect[1]<.45*width and n.rect[2]-n.rect[0]>.5*width),"城市搜索框")
+
+
+def national_button(fields):
+    box=city_box(fields)
+    items=[f for f in fields if f.text=="全国" and f.active and not f.edit
+           and f.rect[1]>=box.rect[3]]
+    if len(items)>1:
+        # The home picker can show both a recent region and the 全国 section.
+        groups=[f.rect for f in fields if f.text=="全国" and not f.active and not f.edit]
+        items=[f for f in items if any(l<=f.rect[0] and t<=f.rect[1] and
+               f.rect[2]<=r and f.rect[3]<=b for l,t,r,b in groups)]
+    return only(items,"全国入口")
 
 
 def search_box(fields):
@@ -242,17 +256,17 @@ class Form:
     def city(self,name):
         if not re.fullmatch(r"[\u3400-\u9fff·]{2,15}",name):
             raise ValueError("缺少有效的车源城市")
-        current=city_button(self.read())
-        if current.text==name:
-            return
-        self.tap(current)
-        a=self.wait(lambda s:"地区选择" in labels(s),"未进入地区选择")
+        a=self.read()
+        if "地区选择" not in labels(a):
+            current=city_button(a)
+            if current.text==name:
+                return
+            self.tap(current)
+            a=self.wait(lambda s:"地区选择" in labels(s),"未进入地区选择")
         if name=="全国":
             time.sleep(.45)
             a=self.read()
-            city_box(a)
-            self.tap(only((n for n in a if n.text=="全国" and n.active and not n.edit
-                           and n.rect[1]>=city_box(a).rect[3]),"全国入口"))
+            self.tap(national_button(a),guard=national_button)
             self.wait(lambda s:listing(s) and city_button(s).text=="全国","未确认全国，已停止")
             time.sleep(.65)
             return
@@ -433,6 +447,12 @@ class Form:
         if (key,choice)!=("车源标签","新到") and choice not in CATEGORIES[key]:
             raise ValueError("非预设筛选项")
         s=self.section(key)
+        if key in COLORS:
+            # Both sections use identical labels. Wait for the right column to settle.
+            time.sleep(.48)
+            s=self.read()
+            if not panel(s):
+                raise RuntimeError("未确认颜色筛选分区")
         title=only((n for n in s if n.text==key and n.rect[0]>0),key+"标题")
         next_top=min((n.rect[1] for n in s if n.rect[0]>0 and n.rect[1]>title.rect[3]
                      and (n.text.split("\n")[0] in CATEGORIES or "\n自定义" in n.text
@@ -455,6 +475,38 @@ class Form:
             print("已移除首页附带条件",name)
         verify_chips([f.text for f in filter_row(fields) if f.text],[target])
         return fields
+
+    def all_chips(self,s,needed):
+        """Read the scrollable strip in overlapping windows, then restore its left edge."""
+        first=[f.text for f in filter_row(s) if f.text]
+        if len(first)>=needed:
+            return first
+        def slide(reverse):
+            current=self.read()
+            strip=filter_row(current)
+            reset=only((f for f in current if f.text=="重置" and f.active),"筛选栏")
+            end=reset.rect[0]
+            if not strip or end<max(f.rect[2] for f in current)*.55:
+                raise RuntimeError("筛选栏位置不确定，未滑动")
+            y=str((reset.rect[1]+reset.rect[3])//2)
+            a,b=str(int(end*.90)),str(int(end*(.08 if reverse else .47)))
+            self.device.check()
+            self.device.adb.run("shell","input","swipe",b if reverse else a,y,a if reverse else b,y,"535")
+            time.sleep(.51)
+            return [f.text for f in filter_row(self.read()) if f.text]
+        full=first[:]
+        for _ in range(7):
+            part=slide(False)
+            n=overlap(full,part)
+            if not n:
+                raise RuntimeError("横向筛选标签不连续，停止采集")
+            if n==len(part):
+                break
+            full.extend(part[n:])
+        for _ in range(7):
+            if slide(True)==first:
+                return full
+        raise RuntimeError("筛选栏未恢复至车型位置")
 
     def apply(self,query,ranges,options,*,arrivals=False):
         ranges=ranges_for(ranges)
@@ -486,7 +538,8 @@ class Form:
             s=self.read()
         if not listing(s):
             raise RuntimeError("结果不在列表页")
-        actual=[f.text for f in filter_row(s) if f.text]
+        visible=[f.text for f in filter_row(s) if f.text]
+        actual=self.all_chips(s,1+len(ranges)+len(options))
         chips=Counter(actual)
         if target not in chips:
             raise RuntimeError("车型标签未确认")
@@ -506,7 +559,15 @@ class Form:
         if getattr(self,"expected_city",None) and self.expected_city!=self.result_city:
             raise RuntimeError("结果页城市与计划不一致，已停止")
         # Freeze the phone chips before callers append city/sort to verified.
-        self.device.expected_chips=tuple(verified)
+        self.device.expected_chips=tuple(visible)
+        self.device.verified_colors=color_fields(options)
+        # Keep the physical phone order for unrelated conditions and group names.
+        header=actual[:]
+        for (key,value),chip in zip(options.items(),verified[1+len(ranges):]):
+            if key in COLORS:
+                header[header.index(chip)]=key+"="+value
+        self.device.full_chips=tuple(header)
+        self.device.verified_chips=tuple(verified)
         self.device.check()
-        print("筛选结果", " / ".join(verified), "总数",self.total if self.total is not None else "未显示")
+        print("筛选结果", " / ".join(header), "总数",self.total if self.total is not None else "未显示")
         return verified,self.total

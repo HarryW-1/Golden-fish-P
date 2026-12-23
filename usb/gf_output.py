@@ -67,12 +67,12 @@ def export_csv(path, cars):
     temp = path.with_suffix(".tmp")
     with temp.open("w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow("序号,车辆配置名,价格(万元),年份,里程(公里),城市,列表时间,车系,年款,车型,配置版本,动力,标签,价格(元),里程(万公里),同参数组,复核提示,列表备注,车源编号".split(","))
+        writer.writerow("序号,车辆配置名,价格(万元),年份,里程(公里),城市,列表时间,车系,年款,车型,配置版本,动力,标签,价格(元),里程(万公里),同参数组,复核提示,列表备注,车源编号,外观颜色,内饰颜色".split(","))
         for i, c in enumerate(cars, 1):
             key = signature(c)
             group = groups.setdefault(key, f"G{len(groups)+1:02}") if counts[key]>1 else ""
             row = [i, c.title, format(c.price, ".10g"), c.year, c.km, c.city, c.timestamp, *columns(c.title), c.tags,
-                   int(Decimal(str(c.price))*10000), format(Decimal(c.km)/10000, "f"), group, c.review, c.note, c.code]
+                   int(Decimal(str(c.price))*10000), format(Decimal(c.km)/10000, "f"), group, c.review, c.note, c.code, c.body, c.interior]
             writer.writerow(map(safe, row))
     temp.replace(path)
 
@@ -80,6 +80,9 @@ def export_csv(path, cars):
 class Run:
     def __init__(self, root):
         self.started=time.time_ns()
+        self.colors={}
+        self.detail_colors={}
+        self.chips=()
         self.plan=self.expected=self.raw_count=None
         self.delta_base=None
         self.stock_summary=""
@@ -161,6 +164,8 @@ class Run:
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             for offset,car in enumerate(page.cars[overlap:]):
+                if self.colors:
+                    car=replace(car,**self.colors)
                 k = car.key()
                 if preserve and not car.code and (k in self.items or k in pending):
                     car = replace(car, occurrence=f"{self.id}-{num}-{offset}")
@@ -172,10 +177,13 @@ class Run:
                     self.batch.seen.add(k)
                 self.db.execute("INSERT INTO observations VALUES (?,?,?,?)",
                                 (self.id, old+len(pending), k, json.dumps(asdict(car), ensure_ascii=False)))
+            header=page.filters
+            if self.chips:
+                header=header[:header.index("筛选")+1]+self.chips+header[header.index("重置"):]
             self.db.execute("UPDATE runs SET filters=?,screens=? WHERE run=?",
-                            (" ".join(page.filters),num,self.id))
+                            (" ".join(header),num,self.id))
             self.db.execute("INSERT OR REPLACE INTO checkpoints VALUES (?,?,?,?,?)",
-                            (self.id,json.dumps(page.filters),json.dumps(page.keys),
+                            (self.id,json.dumps(header),json.dumps(page.keys),
                              json.dumps(rejected,ensure_ascii=False),self.parent))
         self.items.update(pending)
         self.rejected = rejected
@@ -190,7 +198,10 @@ class Run:
         result = {}
         for pos,car in enumerate(self.items.values()):
             if pos in found:
-                car = replace(car,code=found[pos],occurrence="")
+                colors=self.detail_colors.get(found[pos],{})
+                if any(self.colors.get(k,v)!=v for k,v in colors.items()):
+                    raise RuntimeError("车源详情颜色与筛选条件冲突，已停止，未作为完整批次入库")
+                car = replace(car,code=found[pos],occurrence="",**colors)
             elif pos in targets:
                 note = "同参数待核编号"
                 if note not in car.review:

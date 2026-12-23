@@ -4,12 +4,22 @@ from unittest.mock import Mock, patch
 import unittest
 
 from gf_finder import filter_summary
-from gf_form import Field, city_button, city_box
+from gf_form import Field, city_button, city_box, national_button
 from gf_locate import walk,issue,consume,comparison
 from test_identity import pair
 
 
 class CityTests(unittest.TestCase):
+    def test_home_region_picker(self):
+        title=Field("[592,163][848,260]","地区选择",False,False,False)
+        box=Field("[60,317][1118,459]","",True,False,True)
+        recent=Field("[94,1687][356,1867]","全国",False,False,True)
+        group=Field("[0,1867][1440,2940]","全国",False,False,False)
+        item=replace(recent,bounds="[77,2055][283,2235]")
+        self.assertEqual(national_button([title,box,recent,group,item]),item)
+        with self.assertRaises(RuntimeError):
+            national_button([title,box,recent,item])
+
     def test_chips(self):
         self.assertEqual(filter_summary("杭州 排序 品牌 价格 筛选 奥迪A6L 0-2年 重置"),
                          "杭州 · 排序 · 品牌 · 奥迪A6L · 0-2年")

@@ -117,6 +117,14 @@ dialog::backdrop{background:#091e1a73}
 #phoneActions p{width:100%;margin:4px 0 0;border-top:1px solid var(--line);padding-top:8px}
 #phoneStatus:empty{display:none}
 dialog h2{margin-bottom:14px;padding-right:28px}
+.detail-price{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.detail-price .money{margin:0}
+.accident-btn{border:1px solid #dfaaa0;color:#a33625;background:#fffaf8;font-size:13px;min-height:36px;padding:7px 12px}
+.accident-btn:hover{color:#902617;background:#ffebe6;border-color:#bd6957}
+.accident-btn.marked{border-color:var(--line);background:#fff;color:var(--green)}
+.accident-btn.marked:hover{background:#eef6f1}
+#markStatus{color:#96382a;font-size:13px;background:#fff0ea;border-radius:8px;padding:9px 12px;margin:0 0 12px}
+#markStatus:empty{display:none}
 dialog p{margin:12px 0;color:#506760;overflow-wrap:anywhere}
 dialog dl{display:grid;grid-template-columns:90px 1fr;gap:9px;padding:14px 0;border-block:1px solid var(--line)}
 dt{color:var(--dim)}dd{margin:0}
